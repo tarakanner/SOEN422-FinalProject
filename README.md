@@ -1,1 +1,124 @@
-# SOEN422-FinalProject
+# SOEN 422 — Roadwatch
+
+Urban micromobility prototype: report road impacts, group them into pothole areas,
+and display them on a shared map. The local Flask website/API is implemented;
+TTGO/Nano firmware and public deployment are separate work.
+
+```text
+web/
+  server/           # Flask API, schema, templates, CSS and JavaScript
+  tests/
+  requirements.txt
+firmware/           # Embedded nodes
+Models/             # Hardware models
+Makefile            # Run setup, dev and test from the repository root
+```
+
+## Run locally
+
+Python 3.10+ and Make are required. From the repository root:
+
+```sh
+make setup     # Create .venv and install Flask (first run)
+make dev       # Start website and API; Ctrl+C stops them
+```
+
+Open `http://localhost:5050`. The command also prints local-network URLs for a
+phone on the same Wi-Fi. If port 5050 is occupied,
+use `make dev PORT=5051`. Port 5000 is often used by macOS AirPlay. Allow incoming connections through your firewall for
+phone testing. Some Wi-Fi/hotspot networks isolate devices from each other.
+
+Flask serves both frontend and backend; no Node build step is required. SQLite
+data lives in ignored `web/instance/hazards.sqlite3`. Set `DATABASE_PATH` to override
+the path (relative paths resolve from `web/`; absolute paths work as well).
+Counts survive restarts; a new server session requires a new phone fix
+or a new manual test location. Run only one application instance for this demo.
+
+## Try the demo
+
+1. Choose **Pick test location on map**, tap a point, then **Apply test location**.
+   Alternatively, enter latitude/longitude (for example `45.4973`, `-73.5789`).
+2. Press **Mock collision**. Each accepted press adds one incident to the nearest
+   area within 25 m, or starts a new area. Centres stay fixed. Yellow = 1–2,
+   orange = 3–9, red = 10+ incidents. Overlap counts once; distance ties use the
+   oldest area, then its ID.
+3. Open the same server on another screen. Both read the same device position,
+   areas, and counts every 2 seconds. The initial map view is Montreal; it is not
+   an assumed device location.
+4. **Reset all demo data** asks for confirmation, then removes all areas and
+   incident history. The current device location/mode stays unchanged.
+
+**Phone location:** on the designated phone, press **Use this phone’s location**
+and grant browser permission. The page requests a fresh fix every 5 seconds
+(without overlapping requests). Keep the page open. The laptop simply displays
+that phone's position; do not start location sharing on the laptop. **Use phone
+location** switches the shared mode back to the existing phone source without
+requesting this browser's location. **Stop sharing** stops this browser's updates.
+
+Geolocation requires HTTPS or a trusted localhost context. A phone opening an
+ordinary `http://192.168…` URL can use manual tests, but cannot share real location.
+Actual phone geolocation testing needs trusted local HTTPS or the later hosted
+HTTPS deployment. This repository does not install certificates or create a tunnel.
+
+Fixes expire 15 seconds after capture. Stale position remains visible, but new
+phone-mode incidents are rejected. Accuracy worse than 25 m is shown as a warning,
+not blocked. Manual test mode overrides phone updates globally and does not expire.
+Denied permission, unavailable GPS, and network failures are shown in the UI.
+Background/locked-screen tracking is not guaranteed. Maps/Leaflet/fonts use internet
+resources; coordinate entry and the API still work if the map cannot load.
+
+## API
+
+JSON requests/responses; decimal-degree `lat`/`lon`, metres for distances, UTC ISO
+8601 timestamps. One shared device (`demo-1`), no user accounts. The server decides
+which location, area, count, and colour apply.
+
+| Method and route | Purpose / request |
+| --- | --- |
+| `GET /api/state` | Device mode, effective location/status, all areas and totals |
+| `POST /api/device/location` | Phone fix: `lat`, `lon`, `accuracy_m`, `captured_at` |
+| `PUT /api/device/mode` | `{"mode":"phone"}` or `{"mode":"manual","lat":45.4973,"lon":-73.5789}` |
+| `POST /api/hazards` | `{"source":"mock"}` or `{"source":"ttgo"}`; server attaches effective location |
+| `GET /api/hazards` | Nearby areas relative to shared device position; optional `radius` in metres |
+| `GET /api/hazards?lat=45.5&lon=-73.6&radius=100` | Query relative to explicit coordinates |
+| `POST /api/demo/reset` | JSON `{}` clears all areas/incidents |
+
+Areas contain `id`, `lat`, `lon`, `radius_m`, `incident_count`, `status`, and
+`created_at`. Nearby queries add `distance_m` to the circle's boundary (zero
+inside). `radius` filters by that boundary distance; omitted radius returns all
+areas sorted by distance. There is no automatic expiry of areas/incidents.
+
+Optional impact data requires both `impact` (nonnegative magnitude) and
+`impact_unit` (`g` or `m/s2`); exact sensor interpretation belongs to firmware work.
+Incidents record server acceptance time and preserve mock/TTGO and phone/manual
+source separately. Stale/unavailable location returns HTTP 409 without counting.
+Invalid inputs return 400; JSON is required for writes. Phone fixes must be newer
+than the stored fix; timestamps more than 2 seconds in the future are rejected.
+Duplicate uploads of an old fix cannot refresh its age. Phone/server clocks should
+be synchronized for testing. Incidents are not queued or automatically retried:
+after an uncertain network result, check counts before sending again.
+
+## Verification and scope
+
+```sh
+make test
+```
+
+Tests cover area thresholds/boundaries/overlap, shared state, server-side location,
+stale rejection, input validation, concurrent reports, reset, and restart persistence.
+Real phone GPS, TTGO hotspot connectivity, and Nano warnings/braking need hardware
+testing. This is a bench prototype, not a validated riding-safety system.
+
+Deployment is tracked separately in [#24](https://github.com/tarakanner/SOEN422-FinalProject/issues/24),
+using PythonAnywhere Free with its WSGI hosting and SQLite. No hosting is provisioned.
+The application source is under `web/`, with dependencies in `web/requirements.txt`.
+The local server has no accounts/access control: use a trusted demo network. Public
+access and deployment checks belong to #24. Phone-supplied positioning is a change
+from the proposal's mock GPS and should be documented for teaching-team approval.
+
+## References
+
+- [Flask](https://flask.palletsprojects.com/) — Python web framework.
+- [Leaflet 1.9.4](https://github.com/Leaflet/Leaflet/tree/v1.9.4) — BSD-2-Clause map library, loaded from unpkg.
+- [OpenStreetMap](https://www.openstreetmap.org/copyright) — map data and tile attribution.
+- [Browser Geolocation API](https://www.w3.org/TR/geolocation/) — permission-based phone positioning.

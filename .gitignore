@@ -1,1 +1,6 @@
 /justinNotes
+/.venv/
+__pycache__/
+*.py[cod]
+/instance/
+/web/instance/

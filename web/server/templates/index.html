@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173f38">
+  <title>Roadwatch · Pothole area demo</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">↗</span><div>roadwatch<span class="eyebrow">URBAN MICROMOBILITY / SOEN 422</span></div></div>
+    <span class="demo-label">BENCH PROTOTYPE <span class="dot"></span> DEMO-01</span>
+  </header>
+  <main>
+    <div class="intro"><div><p class="eyebrow">A CLEARER PICTURE OF THE ROAD</p><h1>Small impacts.<br>Shared awareness.</h1><p class="subtitle">Reported road impacts, grouped into 25-metre areas.</p></div>
+      <div class="connection"><span id="connection-dot" class="dot"></span><span id="connection-text" role="status">Connecting to server…</span></div></div>
+    <section class="workspace" aria-label="Pothole area demo">
+      <aside class="sidebar">
+        <section class="panel device-panel" aria-labelledby="device-heading">
+          <div class="section-heading"><h2 id="device-heading">Device location</h2><span class="small-tag">ONE SHARED DEVICE</span></div>
+          <div class="location-title"><span id="location-icon" aria-hidden="true">◎</span><strong id="location-status">Waiting for location</strong></div>
+          <p id="location-detail" class="muted">Connect your phone or choose a test location to begin.</p>
+          <p id="coordinates" class="coordinates">— / —</p>
+          <button id="share-phone" class="button primary">Use this phone’s location</button>
+          <div class="button-row"><button id="use-phone" class="button">Use phone location</button><button id="stop-sharing" class="button" hidden>Stop sharing</button></div>
+          <p id="phone-message" class="hint" role="status">Your laptop displays the phone’s location. Keep the phone page open while sharing.</p>
+        </section>
+        <section class="panel" aria-labelledby="test-heading">
+          <div class="section-heading"><h2 id="test-heading">Test controls</h2><span class="small-tag">SIMULATED</span></div>
+          <button id="select-map" class="button" aria-pressed="false">Pick test location on map</button>
+          <form id="location-form">
+            <div class="coordinate-fields"><label>Latitude<input id="lat" name="lat" type="number" min="-90" max="90" step="any" inputmode="decimal" placeholder="45.4973" required></label><label>Longitude<input id="lon" name="lon" type="number" min="-180" max="180" step="any" inputmode="decimal" placeholder="-73.5789" required></label></div>
+            <button class="button" type="submit">Apply test location</button>
+          </form>
+          <button id="collision" class="button collision" disabled><span aria-hidden="true">＋</span> Mock collision</button>
+          <p class="hint">One press adds one incident at the shared device location.</p>
+        </section>
+        <section class="panel reset-panel"><div><h2>Start a fresh demo</h2><p class="hint">Clear all areas and incident counts.</p></div><button id="reset" class="text-button">Reset all demo data ↗</button></section>
+        <div id="feedback" class="feedback" role="status" aria-live="polite">Select a location, then add a mock collision.</div>
+      </aside>
+      <section class="map-panel" aria-labelledby="map-heading">
+        <div class="map-heading"><div><p class="eyebrow">SHARED MAP</p><h2 id="map-heading">Road conditions</h2></div><button id="centre" class="button compact" disabled>Centre on device</button></div>
+        <div class="stats" aria-label="Report totals"><div><strong id="total-incidents">0</strong><span>INCIDENTS</span></div><div><strong id="total-areas">0</strong><span>AREAS</span></div><div><strong id="total-red">0</strong><span>RED AREAS</span></div></div>
+        <div class="map-wrap"><div id="map" aria-label="Interactive map of pothole areas"></div><p id="map-notice" class="map-notice" role="status" hidden></p><span class="map-chip">25 m fixed radius · <span id="map-mode">No location</span></span></div>
+        <div class="legend" aria-label="Area colour thresholds"><span><i class="swatch yellow"></i>Yellow <b>1–2</b></span><span><i class="swatch orange"></i>Orange <b>3–9</b></span><span><i class="swatch red"></i>Red <b>10+</b></span></div>
+        <div class="area-summary"><h3>Reported areas</h3><p id="empty-areas" class="muted">No incidents yet. Your next report starts an area.</p><ul id="area-list"></ul></div>
+      </section>
+    </section>
+    <footer>Phone position or simulated coordinates · Counts represent incidents, not unique potholes.<span>School prototype · No real-riding validation</span></footer>
+  </main>
+  <dialog id="reset-dialog" aria-labelledby="reset-title"><h2 id="reset-title">Reset the whole demo?</h2><p>This removes all areas and incident history from both screens. The device location stays unchanged.</p><div class="button-row"><button id="cancel-reset" class="button">Cancel</button><button id="confirm-reset" class="button danger">Reset all data</button></div></dialog>
+</body>
+</html>

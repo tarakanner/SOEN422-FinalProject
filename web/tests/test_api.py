@@ -1,0 +1,197 @@
+import math
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+from server import EARTH_RADIUS_M, create_app, db
+
+
+class DemoTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.clock = 1_800_000_000.0
+        self.config = {"TESTING": True, "DATABASE": str(Path(self.temp.name) / "test.sqlite3"),
+                       "CLOCK": lambda: self.clock}
+        self.app = create_app(self.config)
+        self.client = self.app.test_client()
+
+    def manual(self, east_m=0):
+        lon = math.degrees(east_m / EARTH_RADIUS_M)
+        response = self.client.put("/api/device/mode", json={"mode": "manual", "lat": 0, "lon": lon})
+        self.assertEqual(response.status_code, 200)
+        return response.json["device"]
+
+    def phone(self, age=0, lat=45.5):
+        stamp = datetime.fromtimestamp(self.clock - age, timezone.utc).isoformat()
+        return self.client.post("/api/device/location", json={"lat": lat, "lon": -73.6,
+                                                            "accuracy_m": 30, "captured_at": stamp})
+
+    def report(self, source="mock", **extra):
+        response = self.client.post("/api/hazards", json={"source": source, **extra})
+        self.assertEqual(response.status_code, 201, response.json)
+        return response.json["area"]
+
+    def state(self):
+        return self.client.get("/api/state").json
+
+    def test_colour_transitions_and_server_attached_position(self):
+        self.manual()
+        for count in range(1, 11):
+            area = self.report("ttgo" if count % 2 else "mock", lat=80, lon=90, incident_count=100)
+            self.assertEqual(area["incident_count"], count)
+            self.assertEqual(area["status"], "yellow" if count < 3 else "orange" if count < 10 else "red")
+            self.assertEqual((area["lat"], area["lon"]), (0, 0))
+        self.assertEqual(self.state()["totals"], {"areas": 1, "incidents": 10, "yellow": 0, "orange": 0, "red": 1})
+
+    def test_25_m_inclusive_boundary_and_fixed_centres(self):
+        self.manual()
+        first = self.report()
+        self.manual(25)
+        self.assertEqual(self.report()["id"], first["id"])
+        self.manual(25.01)
+        second = self.report()
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertEqual(self.state()["areas"][0]["lon"], 0)
+
+    def test_nearest_area_and_oldest_tie(self):
+        self.manual()
+        first = self.report()
+        self.manual(40)
+        second = self.report()
+        self.manual(22)
+        self.assertEqual(self.report()["id"], second["id"])
+        self.manual(20)
+        self.assertEqual(self.report()["id"], first["id"])
+        self.assertEqual(self.state()["totals"]["incidents"], 4)
+
+    def test_stale_at_15_seconds_and_no_replay(self):
+        self.assertEqual(self.phone().status_code, 200)
+        self.report("ttgo")
+        self.clock += 14.99
+        self.assertTrue(self.state()["device"]["can_report"])
+        self.clock += 0.01
+        self.assertFalse(self.state()["device"]["can_report"])
+        response = self.client.post("/api/hazards", json={"source": "ttgo"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.state()["totals"]["incidents"], 1)
+        self.assertEqual(self.phone(age=15).status_code, 409)  # Re-upload cannot freshen old fix.
+        self.phone()
+        self.report()
+        self.assertEqual(self.state()["totals"]["incidents"], 2)
+
+    def test_manual_override_survives_phone_updates_and_staleness(self):
+        self.phone()
+        self.manual(100)
+        self.clock += 30
+        self.phone()
+        device = self.state()["device"]
+        self.assertEqual(device["mode"], "manual")
+        self.assertEqual(device["position"]["lat"], 0)
+        self.report()
+        self.client.put("/api/device/mode", json={"mode": "phone"})
+        self.assertEqual(self.report()["lat"], 45.5)
+        self.clock += 15
+        self.manual()
+        self.assertTrue(self.state()["device"]["can_report"])
+        self.client.put("/api/device/mode", json={"mode": "phone"})
+        self.assertFalse(self.state()["device"]["can_report"])
+
+    def test_no_position_is_not_an_implicit_montreal_report(self):
+        self.assertIsNone(self.state()["device"]["position"])
+        self.assertEqual(self.client.post("/api/hazards", json={"source": "mock"}).status_code, 409)
+        self.assertEqual(self.client.get("/api/hazards").status_code, 409)
+
+    def test_out_of_order_and_future_phone_fixes(self):
+        self.phone()
+        self.clock += 1
+        self.assertEqual(self.phone(age=2).status_code, 409)
+        self.assertEqual(self.phone(age=-30).status_code, 400)
+        self.assertEqual(self.phone().status_code, 200)
+
+    def test_reset_clears_history_and_keeps_shared_location(self):
+        self.manual(100)
+        self.report()
+        position = self.state()["device"]
+        self.assertEqual(self.client.post("/api/demo/reset", json={}).status_code, 200)
+        self.assertEqual(self.state()["device"], position)
+        self.assertEqual(self.state()["totals"]["incidents"], 0)
+        with self.app.app_context():
+            self.assertEqual(db().execute("SELECT count(*) FROM incidents").fetchone()[0], 0)
+        self.assertEqual(self.report()["incident_count"], 1)
+
+    def test_restart_retains_reports_but_requires_new_location(self):
+        self.manual()
+        self.report()
+        other = create_app(self.config).test_client()
+        state = other.get("/api/state").json
+        self.assertEqual(state["totals"]["incidents"], 1)
+        self.assertEqual(state["device"]["mode"], "phone")
+        self.assertFalse(state["device"]["can_report"])
+
+    def test_two_clients_share_state(self):
+        other = self.app.test_client()
+        self.manual()
+        self.report()
+        self.assertEqual(other.get("/api/state").json, self.state())
+
+    def test_concurrent_incidents_do_not_lose_counts_or_duplicate_areas(self):
+        self.manual()
+        def post_one(_):
+            with self.app.test_client() as client:
+                return client.post("/api/hazards", json={"source": "ttgo"}).status_code
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            self.assertEqual(list(pool.map(post_one, range(24))), [201] * 24)
+        state = self.state()
+        self.assertEqual(state["totals"]["areas"], 1)
+        self.assertEqual(state["totals"]["incidents"], 24)
+
+    def test_nearby_distance_is_to_area_boundary(self):
+        self.manual()
+        self.report()
+        self.manual(40)
+        self.report()
+        self.manual(10)
+        areas = self.client.get("/api/hazards?radius=0").json["areas"]
+        self.assertEqual(len(areas), 1)
+        self.assertEqual(areas[0]["distance_m"], 0)
+        areas = self.client.get("/api/hazards?lat=0&lon=0&radius=15.01").json["areas"]
+        self.assertEqual(len(areas), 2)
+        self.assertAlmostEqual(areas[1]["distance_m"], 15)
+
+    def test_invalid_inputs_do_not_create_incidents(self):
+        self.manual()
+        for payload in ({"mode": "manual", "lat": True, "lon": 0},
+                        {"mode": "manual", "lat": 91, "lon": 0},
+                        {"mode": "manual", "lat": 0, "lon": float("nan")},
+                        {"mode": "other"}):
+            self.assertEqual(self.client.put("/api/device/mode", json=payload).status_code, 400)
+        for payload in ({}, {"source": "unknown"}, {"source": "ttgo", "impact": 2},
+                        {"source": "mock", "impact": -1, "impact_unit": "g"}):
+            self.assertEqual(self.client.post("/api/hazards", json=payload).status_code, 400)
+        self.assertEqual(self.client.get("/api/hazards?lat=0").status_code, 400)
+        self.assertEqual(self.client.get("/api/hazards?radius=nan").status_code, 400)
+        self.assertEqual(self.client.post("/api/demo/reset", data="").status_code, 415)
+        self.assertEqual(self.state()["totals"]["incidents"], 0)
+
+    def test_impact_units_and_source_are_preserved(self):
+        self.manual()
+        self.report("ttgo", impact=2.5, impact_unit="g")
+        with self.app.app_context():
+            row = db().execute("SELECT * FROM incidents").fetchone()
+            self.assertEqual((row["source"], row["location_source"], row["impact"], row["impact_unit"]),
+                             ("ttgo", "manual", 2.5, "g"))
+
+    def test_page_assets_and_json_errors(self):
+        self.assertEqual(self.client.get("/").status_code, 200)
+        for asset in ("app.js", "style.css"):
+            with self.client.get(f"/static/{asset}") as response:
+                self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/api/missing").json["error"]["code"], "not_found")
+        self.assertEqual(self.client.get("/api/state").headers["Cache-Control"], "no-store")
+
+
+if __name__ == "__main__":
+    unittest.main()
