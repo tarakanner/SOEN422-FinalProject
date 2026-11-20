@@ -3,8 +3,9 @@
 ## WEBSITE: https://roadwatchproject.pythonanywhere.com
 
 Urban micromobility prototype: report road impacts, group them into pothole areas,
-and display them on a shared map. The local Flask website/API is implemented;
-TTGO/Nano firmware and public deployment are separate work.
+and display them on a shared map. The Flask website/API is deployed at
+[roadwatchproject.pythonanywhere.com](https://roadwatchproject.pythonanywhere.com/).
+TTGO/Nano hardware integration is still pending. See [deployment and update steps](docs/Deployment.md).
 
 ```text
 web/
@@ -59,8 +60,8 @@ requesting this browser's location. **Stop sharing** stops this browser's update
 
 Geolocation requires HTTPS or a trusted localhost context. A phone opening an
 ordinary `http://192.168…` URL can use manual tests, but cannot share real location.
-Actual phone geolocation testing needs trusted local HTTPS or the later hosted
-HTTPS deployment. This repository does not install certificates or create a tunnel.
+Actual phone geolocation testing needs trusted local HTTPS or the hosted HTTPS
+site above. This repository does not install certificates or create a tunnel.
 
 Fixes expire 15 seconds after capture. Stale position remains visible, but new
 phone-mode incidents are rejected. Accuracy worse than 25 m is shown as a warning,
@@ -111,11 +112,14 @@ stale rejection, input validation, concurrent reports, reset, and restart persis
 Real phone GPS, TTGO hotspot connectivity, and Nano warnings/braking need hardware
 testing. This is a bench prototype, not a validated riding-safety system.
 
-Deployment is tracked separately in [#24](https://github.com/tarakanner/SOEN422-FinalProject/issues/24),
-using PythonAnywhere Free with its WSGI hosting and SQLite. No hosting is provisioned.
+Deployment is tracked in [#24](https://github.com/tarakanner/SOEN422-FinalProject/issues/24),
+using PythonAnywhere Free with its WSGI hosting and persistent SQLite outside the
+source checkout. GitHub pushes require a hosted `git pull` and Web-tab reload;
+deployment is not automatic. See [Deployment.md](docs/Deployment.md) for the
+configuration, verification, rollback, and monthly renewal steps.
 The application source is under `web/`, with dependencies in `web/requirements.txt`.
-The local server has no accounts/access control: use a trusted demo network. Public
-access and deployment checks belong to #24. Phone-supplied positioning is a change
+The hosted demo has no accounts/access control; location/state and reset are shared
+publicly. Use test coordinates until access control is added. Phone-supplied positioning is a change
 from the proposal's mock GPS and should be documented for teaching-team approval.
 
 ## References

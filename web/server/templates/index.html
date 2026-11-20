@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#173f38">
+  <meta name="theme-color" content="#f4f3ef">
   <title>Roadwatch · Pothole area demo</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
@@ -14,16 +15,39 @@
 </head>
 <body>
   <header class="masthead">
-    <div class="brand"><span class="brand-icon" aria-hidden="true">↗</span><div>roadwatch<span class="eyebrow">URBAN MICROMOBILITY / SOEN 422</span></div></div>
-    <span class="demo-label">BENCH PROTOTYPE <span class="dot"></span> DEMO-01</span>
+    <div class="brand"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 21 8 3m11 18L16 3M12 19v-3m0-4V9m0-4V3"/></svg></span><div>roadwatch<span class="eyebrow">A LITTLE ROAD AWARENESS.</span></div></div>
+    <span class="demo-label"><span>SOEN 422</span> Field demo</span>
   </header>
   <main>
-    <div class="intro"><div><p class="eyebrow">A CLEARER PICTURE OF THE ROAD</p><h1>Small impacts.<br>Shared awareness.</h1><p class="subtitle">Reported road impacts, grouped into 25-metre areas.</p></div>
-      <div class="connection"><span id="connection-dot" class="dot"></span><span id="connection-text" role="status">Connecting to server…</span></div></div>
+    <div class="intro">
+      <div class="intro-copy"><p class="eyebrow">FOR THE BUMPS ALONG THE WAY.</p><h1><span>Small impacts.</span><span class="title-second">Shared awareness.</span></h1><p class="subtitle">One bump. A little local knowledge.<br>Reported road impacts, shared on a live map.</p></div>
+      <div class="hero-illustration" aria-hidden="true">
+        <svg class="hero-art" viewBox="0 0 290 205" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 158c33-15 64-15 91-8s54 23 79 13 50-11 93-1" stroke-width="1.5"/>
+            <path class="ride-line" d="M13 178c41-13 57-11 92-2s60 13 84 4 51-7 87 1" stroke-width="1"/>
+            <ellipse cx="203" cy="159" rx="19" ry="6" stroke-width="1.5"/>
+            <path d="m190 158 7-3 10 4 8-1M33 149l-5-4m215 1 5-6" stroke-width="1.2"/>
+            <circle cx="71" cy="125" r="26" fill="#f4f3ef" stroke-width="2.5"/>
+            <circle cx="154" cy="125" r="26" fill="#f4f3ef" stroke-width="2.5"/>
+            <path d="m71 125 28-44 26 44H71l16-29h51l16 29-22-59h-12m-31 14h19" stroke-width="2.8"/>
+            <circle cx="125" cy="125" r="4" stroke-width="2"/>
+            <path d="m123 125 9 7h8m-34-67-10 19 19 16-5 24m-4-59 24 12 7-9" stroke-width="4.5"/>
+            <path d="m104 65 8-17 13 8 5 21" stroke-width="5"/>
+            <circle cx="121" cy="34" r="11" fill="#f4f3ef" stroke-width="2.5"/>
+            <path d="M110 32c0-11 20-17 23 0l-23 1m5 11-7 13m14-8-9 10" stroke-width="2"/>
+            <path d="m92 47-7-4m10-7-3-7M58 71l-15 3m14 9-8 2" stroke-width="1.5"/>
+            <g class="signal" stroke-width="1.8"><path d="m194 101 20-35 22 35Z" fill="#f4f3ef"/><path d="M215 79v10m0 5v1m-23-33-5-6m26 1V49m23 14 6-5"/></g>
+          </g>
+        </svg>
+        <p class="hero-art-caption">A heads-up for what’s ahead.</p>
+      </div>
+    </div>
+    <div class="workspace-bar"><span class="workspace-label"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="6"/><path d="M10 0v6m0 8v6M0 10h6m8 0h6"/></svg> Your road, in real time</span><div class="connection"><span id="connection-dot" class="dot"></span><span id="connection-text" role="status">Connecting to server…</span></div></div>
     <section class="workspace" aria-label="Pothole area demo">
       <aside class="sidebar">
         <section class="panel device-panel" aria-labelledby="device-heading">
-          <div class="section-heading"><h2 id="device-heading">Device location</h2><span class="small-tag">ONE SHARED DEVICE</span></div>
+          <div class="section-heading"><h2 id="device-heading">Device location</h2><span class="small-tag">Shared device</span></div>
           <div class="location-title"><span id="location-icon" aria-hidden="true">◎</span><strong id="location-status">Waiting for location</strong></div>
           <p id="location-detail" class="muted">Connect your phone or choose a test location to begin.</p>
           <p id="coordinates" class="coordinates">— / —</p>
@@ -41,18 +65,18 @@
           <button id="collision" class="button collision" disabled><span aria-hidden="true">＋</span> Mock collision</button>
           <p class="hint">One press adds one incident at the shared device location.</p>
         </section>
-        <section class="panel reset-panel"><div><h2>Start a fresh demo</h2><p class="hint">Clear all areas and incident counts.</p></div><button id="reset" class="text-button">Reset all demo data ↗</button></section>
+        <section class="panel reset-panel"><div><h2>A clean slate?</h2><p class="hint">Clear all areas and incident counts.</p></div><button id="reset" class="text-button">Reset demo data</button></section>
         <div id="feedback" class="feedback" role="status" aria-live="polite">Select a location, then add a mock collision.</div>
       </aside>
       <section class="map-panel" aria-labelledby="map-heading">
-        <div class="map-heading"><div><p class="eyebrow">SHARED MAP</p><h2 id="map-heading">Road conditions</h2></div><button id="centre" class="button compact" disabled>Centre on device</button></div>
+        <div class="map-heading"><div><p class="eyebrow">THE BIGGER PICTURE</p><h2 id="map-heading">Road conditions</h2></div><button id="centre" class="button compact" disabled>Centre on device</button></div>
         <div class="stats" aria-label="Report totals"><div><strong id="total-incidents">0</strong><span>INCIDENTS</span></div><div><strong id="total-areas">0</strong><span>AREAS</span></div><div><strong id="total-red">0</strong><span>RED AREAS</span></div></div>
         <div class="map-wrap"><div id="map" aria-label="Interactive map of pothole areas"></div><p id="map-notice" class="map-notice" role="status" hidden></p><span class="map-chip">25 m fixed radius · <span id="map-mode">No location</span></span></div>
-        <div class="legend" aria-label="Area colour thresholds"><span><i class="swatch yellow"></i>Yellow <b>1–2</b></span><span><i class="swatch orange"></i>Orange <b>3–9</b></span><span><i class="swatch red"></i>Red <b>10+</b></span></div>
-        <div class="area-summary"><h3>Reported areas</h3><p id="empty-areas" class="muted">No incidents yet. Your next report starts an area.</p><ul id="area-list"></ul></div>
+        <div class="legend" aria-label="Area colour thresholds"><span class="legend-label">INCIDENTS PER AREA</span><span><i class="swatch yellow"></i>Yellow <b>1–2</b></span><span><i class="swatch orange"></i>Orange <b>3–9</b></span><span><i class="swatch red"></i>Red <b>10+</b></span></div>
+        <div class="area-summary"><div class="area-summary-heading"><h3>Reported areas</h3><span>Select an area to take a closer look.</span></div><p id="empty-areas" class="muted">A clean map, for now. Your first report starts an area.</p><ul id="area-list"></ul></div>
       </section>
     </section>
-    <footer>Phone position or simulated coordinates · Counts represent incidents, not unique potholes.<span>School prototype · No real-riding validation</span></footer>
+    <footer><span><strong>roadwatch</strong> &nbsp; Small reports. A shared picture.</span><span class="footer-note">Counts are incidents, not unique potholes.<br>SOEN 422 bench prototype · Not validated for riding safety.</span></footer>
   </main>
   <dialog id="reset-dialog" aria-labelledby="reset-title"><h2 id="reset-title">Reset the whole demo?</h2><p>This removes all areas and incident history from both screens. The device location stays unchanged.</p><div class="button-row"><button id="cancel-reset" class="button">Cancel</button><button id="confirm-reset" class="button danger">Reset all data</button></div></dialog>
 </body>
