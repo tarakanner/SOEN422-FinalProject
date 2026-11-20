@@ -114,8 +114,8 @@ testing. This is a bench prototype, not a validated riding-safety system.
 
 Deployment is tracked in [#24](https://github.com/tarakanner/SOEN422-FinalProject/issues/24),
 using PythonAnywhere Free with its WSGI hosting and persistent SQLite outside the
-source checkout. GitHub pushes require a hosted `git pull` and Web-tab reload;
-deployment is not automatic. See [Deployment.md](docs/Deployment.md) for the
+source checkout. The GitHub Actions workflow tests and deploys `web/` changes
+on `main` once the `PYTHONANYWHERE_API_TOKEN` repository secret is configured. See [Deployment.md](docs/Deployment.md) for the
 configuration, verification, rollback, and monthly renewal steps.
 The application source is under `web/`, with dependencies in `web/requirements.txt`.
 The hosted demo has no accounts/access control; location/state and reset are shared
