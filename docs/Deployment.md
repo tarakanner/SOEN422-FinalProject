@@ -51,9 +51,10 @@ retaining incident history.
 Workflow: `.github/workflows/deploy-web.yml`.
 
 - Pull requests affecting `web/` run the application and deployment tests.
-- Pushes/merges to `main` affecting `web/` automatically test and deploy. Changes
-  to the workflow/deployment script/tests also trigger it. Firmware-only and
-  documentation-only pushes do not deploy.
+- Pushes/merges to `main` affecting `web/` automatically test and deploy.
+  Changes outside `web/` (including firmware, docs, and deployment scripts)
+  do not start an automatic run. Use the manual button to validate changes
+  to the workflow/deployment scripts themselves.
 - The **Run workflow** button in GitHub Actions supports a manual run on `main`.
 - `PYTHONANYWHERE_API_TOKEN` must exist as a GitHub repository Actions secret.
   Obtain it from PythonAnywhere **Account → API token**, then save it at

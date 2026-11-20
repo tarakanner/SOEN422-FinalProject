@@ -4,16 +4,10 @@ on:
   pull_request:
     paths:
       - 'web/**'
-      - 'scripts/deploy_pythonanywhere.py'
-      - 'scripts/tests/**'
-      - '.github/workflows/deploy-web.yml'
   push:
     branches: [main]
     paths:
       - 'web/**'
-      - 'scripts/deploy_pythonanywhere.py'
-      - 'scripts/tests/**'
-      - '.github/workflows/deploy-web.yml'
   workflow_dispatch:
 
 permissions:
