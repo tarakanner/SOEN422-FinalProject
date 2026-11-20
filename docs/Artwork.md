@@ -1,6 +1,14 @@
 # Roadwatch illustration
 
-Asset: `web/server/static/roadwatch-cyclist.png` (1536 × 1024, transparent PNG).
+Current artwork: the original inline stick-figure SVG in
+`web/server/templates/index.html`, restored from commit `ed34914`.
+The original caption and illustration sizing are restored as well.
+The superseded illustrations are removed from the active source tree.
+
+## Superseded image-generation experiment
+
+Historical asset: `web/server/static/roadwatch-cyclist.png` (1536 × 1024, transparent PNG),
+preserved in commit `444b703` but removed from the active source tree.
 Generated with the built-in OpenAI image-generation tool on November 19, 2026.
 The earlier Roadwatch cyclist screenshot was supplied as a composition reference.
 The caption remains live HTML; the image is decorative and does not convey app state.
