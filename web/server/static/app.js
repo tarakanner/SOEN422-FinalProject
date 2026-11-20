@@ -15,6 +15,11 @@ let deviceMarker = null;
 let accuracyCircle = null;
 let selectionMarker = null;
 let centredOnce = false;
+let drawing = false;
+let route = [];
+let routeLine = null;
+let routeDots = [];
+let ride = null;
 const areaLayers = new Map();
 
 const map = window.L ? L.map("map").setView([45.4973, -73.5789], 16) : null;
@@ -25,6 +30,7 @@ if (map) {
   }).addTo(map);
   tiles.on("tileerror", () => notice("Map tiles could not load. Check your internet connection; coordinate controls still work."));
   map.on("click", (event) => {
+    if (drawing) { addRoutePoint(event.latlng); return; }
     if (!picking) return;
     $("lat").value = event.latlng.lat.toFixed(6);
     $("lon").value = event.latlng.lng.toFixed(6);
@@ -35,6 +41,7 @@ if (map) {
 } else {
   notice("Map library could not load. Check your internet connection. You can still enter test coordinates below the device controls.");
   $("select-map").disabled = true;
+  $("draw-route").disabled = true;
 }
 
 function notice(message) {
@@ -90,6 +97,10 @@ function renderStatus() {
   $("location-form").querySelector("button").disabled = busy || !connected;
   $("stop-sharing").hidden = !sharing;
   $("centre").disabled = !map || !device?.position;
+  $("ride-start").disabled = !ride && (route.length < 2 || !connected);
+  $("ride-start").textContent = ride ? "Stop ride" : "Start ride";
+  $("ride-clear").disabled = !!ride || route.length === 0;
+  $("draw-route").disabled = !map || !!ride;
   if (!device) return;
   const labels = { manual: "Manual test location", fresh: "Phone location active", stale: "Location stale", unavailable: "Waiting for phone location" };
   $("location-status").textContent = labels[device.status];
@@ -157,17 +168,15 @@ function renderMap() {
     if (layer.getPopup()) layer.setPopupContent(content);
     else layer.bindPopup(content);
   }
-  if (device.position) {
-    const point = [device.position.lat, device.position.lon];
-    if (!deviceMarker) {
-      deviceMarker = L.circleMarker(point, { radius: 7, weight: 3, color: "white", fillColor: "#173f38", fillOpacity: 1 }).addTo(map);
-      deviceMarker.bindTooltip("Shared demo device");
-    } else deviceMarker.setLatLng(point);
+  // While riding locally, the animated position is newer than the last server snapshot.
+  const point = ride ? ride.point : device.position ? [device.position.lat, device.position.lon] : null;
+  if (point) {
+    placeDeviceMarker(point);
     if (!centredOnce) {
       map.setView(point, 18);
       centredOnce = true;
     }
-    if (device.mode === "phone" && device.phone) {
+    if (!ride && device.mode === "phone" && device.phone) {
       if (!accuracyCircle) accuracyCircle = L.circle(point, { weight: 1, color: "#476a9a", fillOpacity: 0.06, interactive: false }).addTo(map);
       accuracyCircle.setLatLng(point).setRadius(device.phone.accuracy_m);
       accuracyCircle.bringToBack();
@@ -181,6 +190,168 @@ function renderMap() {
     deviceMarker = accuracyCircle = null;
   }
 }
+
+function placeDeviceMarker(point) {
+  if (!deviceMarker) {
+    deviceMarker = L.circleMarker(point, { radius: 7, weight: 3, color: "white", fillColor: "#173f38", fillOpacity: 1 }).addTo(map);
+    deviceMarker.bindTooltip("Shared demo device");
+  } else deviceMarker.setLatLng(point);
+}
+
+/* Ride simulation: animate the shared device along a drawn route, pushing manual positions to the server.
+   It never reports incidents; it only moves the device so the reporting system can be tested. */
+function rideMessage(message, warning = false) {
+  $("ride-message").textContent = message;
+  $("ride-message").classList.toggle("warning", warning);
+}
+
+function setDrawing(value) {
+  drawing = value;
+  if (value) setPicking(false);
+  $("draw-route").setAttribute("aria-pressed", String(value));
+  $("draw-route").textContent = value ? "Finish drawing" : route.length ? "Extend route" : "Draw route on map";
+  if (map) map.getContainer().style.cursor = value ? "crosshair" : "";
+}
+
+function addRoutePoint(latlng) {
+  route.push(latlng);
+  routeDots.push(L.circleMarker(latlng, { radius: 4, weight: 1, color: "#173f38", fillColor: "#f4f3ef", fillOpacity: 1, interactive: false }).addTo(map));
+  if (!routeLine) routeLine = L.polyline(route, { color: "#173f38", weight: 4, opacity: 0.55, dashArray: "8 6", interactive: false }).addTo(map);
+  else routeLine.setLatLngs(route);
+  const length = routeLengths().at(-1);
+  rideMessage(route.length < 2 ? "Tap at least one more point." : `Route: ${route.length} points · ${Math.round(length)} m. Press Finish drawing or Start ride.`);
+  renderStatus();
+}
+
+function clearRoute() {
+  route = [];
+  routeDots.forEach((dot) => dot.remove());
+  routeDots = [];
+  if (routeLine) routeLine.remove();
+  routeLine = null;
+  setDrawing(false);
+  rideMessage("Draw a route by tapping points on the map, then start the ride.");
+  renderStatus();
+}
+
+function routeLengths() {
+  const lengths = [0];
+  for (let i = 1; i < route.length; i += 1) lengths.push(lengths[i - 1] + map.distance(route[i - 1], route[i]));
+  return lengths;
+}
+
+function pointAlong(lengths, distance) {
+  let i = 1;
+  while (i < lengths.length - 1 && lengths[i] < distance) i += 1;
+  const a = route[i - 1];
+  const b = route[i];
+  const segment = lengths[i] - lengths[i - 1];
+  const t = segment > 0 ? Math.min(1, Math.max(0, (distance - lengths[i - 1]) / segment)) : 1;
+  return [a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t];
+}
+
+function startRide() {
+  if (ride || route.length < 2) return;
+  setDrawing(false);
+  setPicking(false);
+  const lengths = routeLengths();
+  ride = {
+    lengths, total: lengths.at(-1), distance: 0, point: [route[0].lat, route[0].lng],
+    lastFrame: 0, lastPush: -Infinity, pushing: null, frame: 0,
+  };
+  placeDeviceMarker(ride.point);
+  map.panTo(ride.point);
+  rideMessage("Riding…");
+  renderStatus();
+  ride.frame = requestAnimationFrame(rideFrame);
+}
+
+function stopRide(message) {
+  if (!ride) return;
+  cancelAnimationFrame(ride.frame);
+  ride = null;
+  if (message) rideMessage(message);
+  renderStatus();
+}
+
+/* Speed in km/h, or null while "From rider device" is selected and the device has no fresh reading. */
+function rideSpeedKmh() {
+  if ($("ride-speed").value !== "device") return Number($("ride-speed").value);
+  const rider = snapshot?.rider;
+  if (!rider || rider.speed_kmh === null || rider.age_seconds + elapsedSeconds() >= rider.stale_after_seconds) return null;
+  return rider.speed_kmh;
+}
+
+function rideFrame(time) {
+  if (!ride) return;
+  const seconds = ride.lastFrame ? Math.min(0.25, (time - ride.lastFrame) / 1000) : 0;
+  ride.lastFrame = time;
+  ride.distance = Math.min(ride.total, ride.distance + ((rideSpeedKmh() ?? 0) / 3.6) * seconds);
+  ride.point = pointAlong(ride.lengths, ride.distance);
+  placeDeviceMarker(ride.point);
+  if (!map.getBounds().pad(-0.15).contains(ride.point)) map.panTo(ride.point);
+  if (ride.distance >= ride.total) { finishRide(); return; }
+  if (!ride.pushing && time - ride.lastPush >= 1000) {
+    ride.lastPush = time;
+    pushRide(ride);
+  }
+  ride.frame = requestAnimationFrame(rideFrame);
+}
+
+async function finishRide() {
+  const [lat, lon] = ride.point;
+  const pending = ride.pushing;
+  stopRide();
+  await pending;
+  try {
+    await api("/api/device/mode", "PUT", { mode: "manual", lat, lon });
+    rideMessage("Ride complete. The device is parked at the end of the route.");
+  } catch (error) {
+    rideMessage(`Ride complete, but the final position was not saved: ${error.message}`, true);
+  }
+  await refresh();
+}
+
+function pushRide(current) {
+  current.pushing = (async () => {
+    try {
+      const [lat, lon] = current.point;
+      await api("/api/device/mode", "PUT", { mode: "manual", lat, lon });
+      if (ride !== current) return;
+      warnNearby(current);
+    } catch (error) {
+      if (ride === current) {
+        stopRide();
+        rideMessage(`Ride stopped: ${error.message}`, true);
+      }
+    } finally {
+      current.pushing = null;
+    }
+  })();
+}
+
+function warnNearby(current) {
+  const nearest = (snapshot?.areas || [])
+    .map((area) => ({ area, gap: map.distance(current.point, [area.lat, area.lon]) - area.radius_m }))
+    .filter((item) => item.gap <= 30)
+    .sort((a, b) => a.gap - b.gap)[0];
+  const speed = rideSpeedKmh();
+  const source = $("ride-speed").value === "device" ? " from device" : "";
+  const progress = `${speed === null ? "Paused: waiting for rider device speed" : `${speed.toFixed(1)} km/h${source}`} · ${Math.round(current.distance)} / ${Math.round(current.total)} m`;
+  if (!nearest) rideMessage(`Riding · ${progress}`);
+  else if (nearest.gap <= 0) rideMessage(`Inside Area ${nearest.area.id} (${nearest.area.status}) · ${nearest.area.incident_count} reports · ${progress}`, true);
+  else rideMessage(`Heads up: Area ${nearest.area.id} (${nearest.area.status}) in ${Math.round(nearest.gap)} m · ${progress}`, true);
+}
+
+$("draw-route").addEventListener("click", () => {
+  setDrawing(!drawing);
+  if (drawing) {
+    rideMessage(route.length ? "Tap the map to extend the route." : "Tap the map to add route points.");
+    $("map").scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+});
+$("ride-start").addEventListener("click", () => (ride ? stopRide("Ride stopped. Start again to ride from the beginning.") : startRide()));
+$("ride-clear").addEventListener("click", clearRoute);
 
 async function refresh() {
   if (refreshPromise) return refreshPromise;
@@ -224,6 +395,7 @@ async function mutate(path, method, data, message) {
 
 $("location-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  stopRide("Ride stopped because a test location was applied.");
   const applied = await mutate("/api/device/mode", "PUT", {
     mode: "manual", lat: Number($("lat").value), lon: Number($("lon").value),
   }, "Test location applied to the shared device.");
@@ -233,6 +405,7 @@ $("location-form").addEventListener("submit", async (event) => {
   }
 });
 function setPicking(value) {
+  if (value && drawing) setDrawing(false);
   picking = value;
   $("select-map").setAttribute("aria-pressed", String(value));
   $("select-map").textContent = value ? "Cancel map selection" : "Pick test location on map";
@@ -245,7 +418,7 @@ $("select-map").addEventListener("click", () => {
     $("map").scrollIntoView({ behavior: "smooth", block: "center" });
   } else if (selectionMarker) { selectionMarker.remove(); selectionMarker = null; }
 });
-$("use-phone").addEventListener("click", () => mutate("/api/device/mode", "PUT", { mode: "phone" }, "Shared device switched to phone location. A fresh phone fix is required to report."));
+$("use-phone").addEventListener("click", () => stopRide("Ride stopped because the device switched to phone location.") || mutate("/api/device/mode", "PUT", { mode: "phone" }, "Shared device switched to phone location. A fresh phone fix is required to report."));
 $("collision").addEventListener("click", () => mutate("/api/hazards", "POST", { source: "mock" },
   (result) => `Incident added · Area ${result.area.id} now has ${result.area.incident_count} incidents (${result.area.status}).`));
 $("centre").addEventListener("click", () => {
@@ -307,7 +480,7 @@ $("share-phone").addEventListener("click", async () => {
   sample();
 });
 
-window.addEventListener("pagehide", stopSharing);
+window.addEventListener("pagehide", () => { stopSharing(); stopRide(); });
 setInterval(refresh, 2000);
 setInterval(renderStatus, 500);
 refresh();

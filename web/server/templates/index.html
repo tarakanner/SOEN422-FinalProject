@@ -65,6 +65,13 @@
           <button id="collision" class="button collision" disabled><span aria-hidden="true">＋</span> Mock collision</button>
           <p class="hint">One press adds one incident at the shared device location.</p>
         </section>
+        <section class="panel" aria-labelledby="ride-heading">
+          <div class="section-heading"><h2 id="ride-heading">Ride simulation</h2><span class="small-tag">SIMULATED</span></div>
+          <button id="draw-route" class="button" aria-pressed="false">Draw route on map</button>
+          <div class="button-row"><button id="ride-start" class="button primary" disabled>Start ride</button><button id="ride-clear" class="button" disabled>Clear route</button></div>
+          <label class="ride-speed">Speed<select id="ride-speed"><option value="device" selected>From rider device (live)</option><option value="15">Easy · 15 km/h</option><option value="25">Commute · 25 km/h</option><option value="80">Fast-forward · 80 km/h</option></select></label>
+          <p id="ride-message" class="hint" role="status">Draw a route by tapping points on the map, then start the ride. The ride only moves the device; it never reports incidents.</p>
+        </section>
         <section class="panel reset-panel"><div><h2>A clean slate?</h2><p class="hint">Clear all areas and incident counts.</p></div><button id="reset" class="text-button">Reset demo data</button></section>
         <div id="feedback" class="feedback" role="status" aria-live="polite">Select a location, then add a mock collision.</div>
       </aside>

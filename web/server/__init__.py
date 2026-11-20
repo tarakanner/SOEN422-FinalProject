@@ -12,6 +12,8 @@ from werkzeug.exceptions import HTTPException
 
 AREA_RADIUS_M = 25
 STALE_SECONDS = 15
+RIDER_STALE_SECONDS = 5
+MAX_SPEED_KMH = 100
 EARTH_RADIUS_M = 6_371_000
 
 
@@ -100,6 +102,13 @@ def device_state(row, timestamp):
             "can_report": status in ("fresh", "manual"), "stale_after_seconds": STALE_SECONDS}
 
 
+def rider_state(row, timestamp):
+    age = None if row["updated_at"] is None else max(0, timestamp - row["updated_at"])
+    return {"speed_kmh": row["speed_kmh"], "updated_at": None if age is None else iso(row["updated_at"]),
+            "age_seconds": age, "fresh": age is not None and age < RIDER_STALE_SECONDS,
+            "stale_after_seconds": RIDER_STALE_SECONDS}
+
+
 def effective_position(connection, timestamp):
     state = device_state(connection.execute("SELECT * FROM device WHERE id = 1").fetchone(), timestamp)
     if not state["can_report"]:
@@ -166,10 +175,11 @@ def create_app(test_config=None):
         connection.execute("BEGIN")
         timestamp = now()
         device = device_state(connection.execute("SELECT * FROM device WHERE id=1").fetchone(), timestamp)
+        rider = rider_state(connection.execute("SELECT * FROM rider WHERE id=1").fetchone(), timestamp)
         areas = [area_data(row) for row in connection.execute("SELECT * FROM areas ORDER BY id")]
         totals = {colour: sum(a["status"] == colour for a in areas) for colour in ("yellow", "orange", "red")}
         connection.commit()
-        return jsonify(server_time=iso(timestamp), device=device, areas=areas,
+        return jsonify(server_time=iso(timestamp), device=device, rider=rider, areas=areas,
                        totals={"areas": len(areas), "incidents": sum(a["incident_count"] for a in areas), **totals})
 
     @app.post("/api/device/location")
@@ -188,6 +198,17 @@ def create_app(test_config=None):
         device = device_state(connection.execute("SELECT * FROM device WHERE id=1").fetchone(), now())
         connection.commit()
         return jsonify(device=device)
+
+    @app.post("/api/rider/speed")
+    def rider_speed():
+        # The rider firmware has no real-time clock, so the server stamps the reading on arrival.
+        speed = number(body().get("speed_kmh"), "speed_kmh", 0, MAX_SPEED_KMH)
+        connection = db()
+        timestamp = now()
+        connection.execute("UPDATE rider SET speed_kmh=?, updated_at=? WHERE id=1", (speed, timestamp))
+        rider = rider_state(connection.execute("SELECT * FROM rider WHERE id=1").fetchone(), timestamp)
+        connection.commit()
+        return jsonify(rider=rider)
 
     @app.put("/api/device/mode")
     def mode():

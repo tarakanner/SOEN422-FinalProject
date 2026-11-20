@@ -28,3 +28,11 @@ CREATE TABLE IF NOT EXISTS incidents (
     impact REAL,
     impact_unit TEXT
 );
+
+-- Latest wheel speed from the rider device (reed switch). Separate table so existing databases gain it automatically.
+CREATE TABLE IF NOT EXISTS rider (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    speed_kmh REAL,
+    updated_at REAL
+);
+INSERT OR IGNORE INTO rider (id) VALUES (1);

@@ -184,6 +184,21 @@ class DemoTests(unittest.TestCase):
             self.assertEqual((row["source"], row["location_source"], row["impact"], row["impact_unit"]),
                              ("ttgo", "manual", 2.5, "g"))
 
+    def test_rider_speed_is_shared_and_goes_stale(self):
+        self.assertEqual(self.state()["rider"]["speed_kmh"], None)
+        self.assertFalse(self.state()["rider"]["fresh"])
+        response = self.client.post("/api/rider/speed", json={"speed_kmh": 18.5})
+        self.assertEqual(response.status_code, 200, response.json)
+        rider = self.state()["rider"]
+        self.assertEqual((rider["speed_kmh"], rider["fresh"], rider["age_seconds"]), (18.5, True, 0))
+        self.clock += 5
+        self.assertFalse(self.state()["rider"]["fresh"])
+        for bad in ({"speed_kmh": -1}, {"speed_kmh": 101}, {"speed_kmh": "fast"}, {"speed_kmh": True}, {}):
+            response = self.client.post("/api/rider/speed", json=bad)
+            self.assertEqual(response.status_code, 400, bad)
+        self.assertEqual(self.state()["rider"]["speed_kmh"], 18.5)
+        self.assertEqual(self.state()["totals"]["incidents"], 0)
+
     def test_page_assets_and_json_errors(self):
         self.assertEqual(self.client.get("/").status_code, 200)
         for asset in ("app.js", "style.css"):

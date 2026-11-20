@@ -4,3 +4,6 @@ __pycache__/
 *.py[cod]
 /instance/
 /web/instance/
+
+# Rider firmware Wi-Fi credentials (copy from secrets.example.h)
+firmware/rider-nano/secrets.h

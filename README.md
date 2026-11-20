@@ -78,12 +78,13 @@ which location, area, count, and colour apply.
 
 | Method and route | Purpose / request |
 | --- | --- |
-| `GET /api/state` | Device mode, effective location/status, all areas and totals |
+| `GET /api/state` | Device mode, effective location/status, rider speed, all areas and totals |
 | `POST /api/device/location` | Phone fix: `lat`, `lon`, `accuracy_m`, `captured_at` |
 | `PUT /api/device/mode` | `{"mode":"phone"}` or `{"mode":"manual","lat":45.4973,"lon":-73.5789}` |
 | `POST /api/hazards` | `{"source":"mock"}` or `{"source":"ttgo"}`; server attaches effective location |
 | `GET /api/hazards` | Nearby areas relative to shared device position; optional `radius` in metres |
 | `GET /api/hazards?lat=45.5&lon=-73.6&radius=100` | Query relative to explicit coordinates |
+| `POST /api/rider/speed` | Rider firmware wheel speed: `{"speed_kmh":18.5}` (0–100); stale after 5 s |
 | `POST /api/demo/reset` | JSON `{}` clears all areas/incidents |
 
 Areas contain `id`, `lat`, `lon`, `radius_m`, `incident_count`, `status`, and
