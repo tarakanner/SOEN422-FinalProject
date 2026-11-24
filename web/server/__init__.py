@@ -109,6 +109,27 @@ def rider_state(row, timestamp):
             "stale_after_seconds": RIDER_STALE_SECONDS}
 
 
+BRAKE_ZONE_STATUSES = ("red", "orange")
+
+
+def brake_zone(connection, timestamp):
+    """The worst orange/red area containing the shared device position, or None (also when no position)."""
+    device = device_state(connection.execute("SELECT * FROM device WHERE id=1").fetchone(), timestamp)
+    if not device["can_report"]:
+        return None
+    position = device["position"]
+    zones = []
+    for row in connection.execute("SELECT * FROM areas ORDER BY id"):
+        area = area_data(row)
+        distance = distance_m(position["lat"], position["lon"], row["lat"], row["lon"])
+        if area["status"] in BRAKE_ZONE_STATUSES and distance <= AREA_RADIUS_M + 1e-7:
+            zones.append((BRAKE_ZONE_STATUSES.index(area["status"]), distance, area))
+    if not zones:
+        return None
+    area = min(zones, key=lambda zone: zone[:2])[2]
+    return {"area_id": area["id"], "status": area["status"]}
+
+
 def effective_position(connection, timestamp):
     state = device_state(connection.execute("SELECT * FROM device WHERE id = 1").fetchone(), timestamp)
     if not state["can_report"]:
@@ -207,8 +228,10 @@ def create_app(test_config=None):
         timestamp = now()
         connection.execute("UPDATE rider SET speed_kmh=?, updated_at=? WHERE id=1", (speed, timestamp))
         rider = rider_state(connection.execute("SELECT * FROM rider WHERE id=1").fetchone(), timestamp)
+        # The firmware has no GPS: tell it whether the shared device position is in a brake zone.
+        zone = brake_zone(connection, timestamp)
         connection.commit()
-        return jsonify(rider=rider)
+        return jsonify(rider=rider, zone=zone)
 
     @app.put("/api/device/mode")
     def mode():

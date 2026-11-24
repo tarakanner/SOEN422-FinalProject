@@ -83,6 +83,9 @@ input::placeholder { color: #85867c; }
 .button.collision:hover:not(:disabled) { background: #dadd96; }
 .collision span { font-size: 21px; vertical-align: -1px; margin-right: 6px; }
 .ride-speed { margin-top: 16px; }
+.rider-speed { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 16px; font-size: 12px; color: var(--muted); }
+.rider-speed strong { font: 600 14px/1.4 ui-monospace, monospace; color: var(--ink); }
+.rider-speed strong.stale { color: var(--muted); font-weight: 400; }
 select { display: block; width: 100%; min-height: 42px; padding: 10px; margin-top: 6px; background: var(--surface); color: var(--ink); border: 1px solid #9c9d90; border-radius: 6px; font: 12px/1.5 var(--display); }
 #ride-message.warning { color: #9c3027; font-weight: 600; }
 .button[aria-pressed=true] { background: var(--ink); color: var(--surface); box-shadow: none; transform: translate(2px, 2px); }

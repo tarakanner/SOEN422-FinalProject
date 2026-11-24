@@ -199,6 +199,30 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(self.state()["rider"]["speed_kmh"], 18.5)
         self.assertEqual(self.state()["totals"]["incidents"], 0)
 
+    def test_speed_reply_reports_orange_and_red_brake_zones(self):
+        def zone(east_m=0):
+            self.manual(east_m)
+            response = self.client.post("/api/rider/speed", json={"speed_kmh": 12})
+            self.assertEqual(response.status_code, 200, response.json)
+            return response.json["zone"]
+
+        self.assertIsNone(zone())  # No areas yet.
+        self.manual()
+        for _ in range(2):
+            self.report()
+        self.assertIsNone(zone())  # Yellow does not brake.
+        self.report()
+        self.assertEqual(zone(), {"area_id": 1, "status": "orange"})
+        self.assertEqual(zone(25)["status"], "orange")  # Inclusive 25 m boundary.
+        self.assertIsNone(zone(25.01))
+        self.manual(20)
+        for _ in range(10):
+            self.report()  # Joins area 1 (now red).
+        self.assertEqual(zone(10), {"area_id": 1, "status": "red"})
+        self.assertIsNone(zone(30))
+        self.client.put("/api/device/mode", json={"mode": "phone"})
+        self.assertIsNone(self.client.post("/api/rider/speed", json={"speed_kmh": 12}).json["zone"])
+
     def test_page_assets_and_json_errors(self):
         self.assertEqual(self.client.get("/").status_code, 200)
         for asset in ("app.js", "style.css"):

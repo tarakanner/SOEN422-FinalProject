@@ -97,6 +97,7 @@ function renderStatus() {
   $("location-form").querySelector("button").disabled = busy || !connected;
   $("stop-sharing").hidden = !sharing;
   $("centre").disabled = !map || !device?.position;
+  renderRiderSpeed();
   $("ride-start").disabled = !ride && (route.length < 2 || !connected);
   $("ride-start").textContent = ride ? "Stop ride" : "Start ride";
   $("ride-clear").disabled = !!ride || route.length === 0;
@@ -272,6 +273,21 @@ function stopRide(message) {
   ride = null;
   if (message) rideMessage(message);
   renderStatus();
+}
+
+/* Always-visible readout of the speed the rider firmware last sent. */
+function renderRiderSpeed() {
+  const rider = snapshot?.rider;
+  const label = $("rider-speed");
+  if (!rider || rider.speed_kmh === null) {
+    label.textContent = "no signal";
+    label.classList.add("stale");
+    return;
+  }
+  const age = rider.age_seconds + elapsedSeconds();
+  const fresh = age < rider.stale_after_seconds;
+  label.textContent = fresh ? `${rider.speed_kmh.toFixed(1)} km/h` : `no signal (last ${Math.round(age)} s ago)`;
+  label.classList.toggle("stale", !fresh);
 }
 
 /* Speed in km/h, or null while "From rider device" is selected and the device has no fresh reading. */
