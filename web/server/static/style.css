@@ -87,7 +87,7 @@ input::placeholder { color: #85867c; }
 .rider-speed strong { font: 600 14px/1.4 ui-monospace, monospace; color: var(--ink); }
 .rider-speed strong.stale { color: var(--muted); font-weight: 400; }
 select { display: block; width: 100%; min-height: 42px; padding: 10px; margin-top: 6px; background: var(--surface); color: var(--ink); border: 1px solid #9c9d90; border-radius: 6px; font: 12px/1.5 var(--display); }
-#ride-message.warning { color: #9c3027; font-weight: 600; }
+#ride-message.warning, #bike-message.warning { color: #9c3027; font-weight: 600; }
 .button[aria-pressed=true] { background: var(--ink); color: var(--surface); box-shadow: none; transform: translate(2px, 2px); }
 .reset-panel { background: none; box-shadow: none; border: 0; border-radius: 0; border-top: 1px solid #bdbdb1; padding: 17px 3px 0; }
 .reset-panel h2 { font-size: 14px; }

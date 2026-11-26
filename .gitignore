@@ -5,5 +5,5 @@ __pycache__/
 /instance/
 /web/instance/
 
-# Rider firmware Wi-Fi credentials (copy from secrets.example.h)
+# Old rider firmware Wi-Fi credentials (no longer used; the rider links over Bluetooth)
 firmware/rider-nano/secrets.h

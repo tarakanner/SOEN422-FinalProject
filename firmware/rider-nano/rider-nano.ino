@@ -1,19 +1,11 @@
-// Rider node: measures wheel speed with a reed switch, uploads it to the Roadwatch server, and
-// brakes (servo) when the server says the device is in an orange/red zone and the rider is too fast.
-#include <ArduinoJson.h>
+// Rider node: measures wheel speed with a reed switch and brakes (servo) when the rider is too fast
+// inside an orange/red zone. No Wi-Fi: the rider's phone connects over Bluetooth Low Energy (BLE)
+// from the Roadwatch web page, which relays the speed to the server and writes back the zone.
+//
+//   board --(speed notify)--> phone browser --(POST /api/rider/speed)--> server
+//   board <--(zone write)---- phone browser <--(reply: zone)------------- server
 #include <ESP32Servo.h>
-#include <HTTPClient.h>
-#include <WiFi.h>
-#include <WiFiClientSecure.h>
-
-// With secrets.h the board also uploads speed to the server. Without it, it only prints speed to Serial.
-#if __has_include("secrets.h")
-#include "secrets.h"
-#define UPLOAD_SPEED 1
-#else
-#define UPLOAD_SPEED 0
-#pragma message "No secrets.h: offline mode, speed is printed to Serial only. Copy secrets.example.h to enable uploads."
-#endif
+#include <NimBLEDevice.h>  // Library manager: "NimBLE-Arduino" (2.x)
 
 // ================================================================ Settings
 // ---- Brake servo
@@ -40,12 +32,15 @@ const float MAX_REPORTED_KMH = 100;          // The server rejects anything fast
 const float MAX_ACCEL_KMH_PER_S = 10;
 const unsigned long SPEED_FILTER_MS = 100;   // How often the limited speed is updated.
 
+// ---- Bluetooth (must match web/server/static/app.js)
+const char *BLE_NAME = "Roadwatch Rider";
+const char *SERVICE_UUID = "6f0c1e10-7d2a-4b8e-9c55-2a4e0f7b9d01";
+const char *SPEED_UUID = "6f0c1e11-7d2a-4b8e-9c55-2a4e0f7b9d01";  // Read/notify: float32 km/h, little-endian
+const char *ZONE_UUID = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";   // Write: 1 byte, 0 none / 1 orange / 2 red
+
 // ---- Reporting
 const unsigned long PRINT_INTERVAL_MS = 1000;   // Serial status line.
-const unsigned long REPORT_INTERVAL_MS = 1000;  // Server upload; it treats speed as stale after 5 s.
-#if UPLOAD_SPEED
-const char *SPEED_URL = SERVER_URL "/api/rider/speed";
-#endif
+const unsigned long NOTIFY_INTERVAL_MS = 1000;  // Speed sent to the phone; the server treats it as stale after 5 s.
 
 // ================================================================ State
 Servo brakeServo;
@@ -58,7 +53,7 @@ volatile unsigned long pulseIntervalUs = 0;
 volatile unsigned long wheelTurns = 0;  // Counts every accepted magnet pass, handy for checking wiring.
 portMUX_TYPE pulseMux = portMUX_INITIALIZER_UNLOCKED;
 
-// Written by loop(), read by the upload task (float writes are atomic).
+// Written by loop(), read for the Bluetooth notification.
 volatile float limitedSpeedKmh = 0;
 
 enum Zone { ZONE_NONE, ZONE_ORANGE, ZONE_RED };
@@ -102,79 +97,69 @@ void updateSpeedFilter() {
   limitedSpeedKmh = min(rawSpeedKmh(), limitedSpeedKmh + MAX_ACCEL_KMH_PER_S * seconds);
 }
 
-// ================================================================ Upload and zone
-#if UPLOAD_SPEED
-volatile Zone reportedZone = ZONE_NONE;  // Zone from the last server reply.
+// ================================================================ Bluetooth link and zone
+NimBLEServer *bleServer = nullptr;
+NimBLECharacteristic *speedChar = nullptr;
+volatile Zone reportedZone = ZONE_NONE;  // Zone the phone last wrote.
 volatile unsigned long zoneUpdatedMs = 0;
-volatile int lastUploadStatus = 0;       // HTTP status of the last upload (200 = OK, negative = network error).
-volatile unsigned long uploadsOk = 0;
+volatile unsigned long zoneWrites = 0;
 
-// POSTs {"speed_kmh": x}. The reply says which zone the shared device position is in:
-// {"rider": {...}, "zone": null | {"area_id": 3, "status": "orange" | "red"}}
-// Kept-alive connections avoid a TLS handshake every second.
-void sendSpeed(float speedKmh) {
-  static const bool https = strncmp(SPEED_URL, "https://", 8) == 0;
-  static WiFiClientSecure secureClient;
-  static WiFiClient plainClient;
-  static HTTPClient http;
-  static JsonDocument zoneOnly;  // Filter: keep only zone.status from the reply.
-  static bool configured = false;
-  if (!configured) {
-    // Demo shortcut: encrypt but skip certificate checks. Pin the server's root CA for real use.
-    if (https) secureClient.setInsecure();
-    http.setReuse(true);
-    http.setConnectTimeout(3000);
-    http.setTimeout(3000);
-    zoneOnly["zone"]["status"] = true;
-    configured = true;
+class ServerCallbacks : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer *, NimBLEConnInfo &info) override {
+    Serial.printf("Phone connected: %s\n", info.getAddress().toString().c_str());
   }
-  if (!(https ? http.begin(secureClient, SPEED_URL) : http.begin(plainClient, SPEED_URL))) {
-    Serial.println("Speed upload: invalid SERVER_URL");
-    return;
+  // No link means no zone info: forget it right away so the brake releases. Advertising restarts
+  // automatically (advertiseOnDisconnect), so the page can reconnect.
+  void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int reason) override {
+    zoneUpdatedMs = 0;
+    Serial.printf("Phone disconnected (reason %d), advertising again\n", reason);
   }
-  http.addHeader("Content-Type", "application/json");
-  char body[32];
-  snprintf(body, sizeof body, "{\"speed_kmh\":%.2f}", speedKmh);
-  int status = http.POST(body);
-  lastUploadStatus = status;
-  if (status == 200) {
-    uploadsOk++;
-    JsonDocument reply;
-    if (!deserializeJson(reply, http.getString(), DeserializationOption::Filter(zoneOnly))) {
-      const char *zone = reply["zone"]["status"] | "";
-      reportedZone = strcmp(zone, "red") == 0 ? ZONE_RED : strcmp(zone, "orange") == 0 ? ZONE_ORANGE : ZONE_NONE;
-      zoneUpdatedMs = millis();
-    }
-  } else {
-    Serial.printf("Speed upload failed (%d): %s\n", status,
-                  status < 0 ? http.errorToString(status).c_str() : http.getString().c_str());
+};
+
+// The phone writes the zone from each server reply, about once a second.
+class ZoneCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic *chr, NimBLEConnInfo &) override {
+    NimBLEAttValue value = chr->getValue();
+    if (value.size() != 1 || value[0] > ZONE_RED) return;  // Ignore anything malformed.
+    reportedZone = (Zone)value[0];
+    zoneUpdatedMs = millis();
+    zoneWrites++;
   }
-  http.end();
+};
+
+void setupBluetooth() {
+  NimBLEDevice::init(BLE_NAME);
+  bleServer = NimBLEDevice::createServer();
+  bleServer->setCallbacks(new ServerCallbacks());
+  bleServer->advertiseOnDisconnect(true);
+  NimBLEService *service = bleServer->createService(SERVICE_UUID);
+  speedChar = service->createCharacteristic(SPEED_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  speedChar->setValue(0.0f);
+  NimBLECharacteristic *zoneChar = service->createCharacteristic(ZONE_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  zoneChar->setCallbacks(new ZoneCallbacks());
+  service->start();
+  NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
+  advertising->addServiceUUID(SERVICE_UUID);  // The web page filters on this UUID.
+  advertising->enableScanResponse(true);      // The 128-bit UUID fills the packet; the name goes in the scan response.
+  advertising->setName(BLE_NAME);
+  advertising->start();
 }
 
-// Runs on the other core so slow network calls never stall the servo motion in loop().
-void reportTask(void *) {
-  bool wasConnected = false;
-  for (;;) {
-    unsigned long started = millis();
-    bool connected = WiFi.status() == WL_CONNECTED;
-    if (connected != wasConnected) {
-      Serial.println(connected ? "Wi-Fi connected: " + WiFi.localIP().toString() : String("Wi-Fi lost, reconnecting..."));
-      wasConnected = connected;
-    }
-    if (connected) sendSpeed(limitedSpeedKmh);
-    unsigned long spent = millis() - started;
-    vTaskDelay(pdMS_TO_TICKS(spent < REPORT_INTERVAL_MS ? REPORT_INTERVAL_MS - spent : 10));
-  }
+bool phoneConnected() { return bleServer && bleServer->getConnectedCount() > 0; }
+
+// Pushes the filtered speed to the phone once a second.
+void notifySpeed() {
+  static unsigned long lastNotify = 0;
+  if (millis() - lastNotify < NOTIFY_INTERVAL_MS) return;
+  lastNotify = millis();
+  speedChar->setValue((float)limitedSpeedKmh);
+  if (phoneConnected()) speedChar->notify();
 }
 
-// The zone the server last reported, or none if that answer is too old.
+// The zone the phone last wrote, or none if that answer is too old (phone page closed, server down).
 Zone currentZone() {
   return zoneUpdatedMs != 0 && millis() - zoneUpdatedMs < ZONE_STALE_MS ? reportedZone : ZONE_NONE;
 }
-#else
-Zone currentZone() { return ZONE_NONE; }  // Offline: no zone info, so it never brakes.
-#endif
 
 // ================================================================ Brake servo
 // Moves the servo from its current angle to a target over a duration, using an ease-out curve:
@@ -226,7 +211,7 @@ void runZoneBrake() {
 }
 
 // ================================================================ Serial status
-// One line per second from loop(), so a slow upload never delays it.
+// One line per second from loop().
 void printStatus() {
   static unsigned long lastPrint = 0;
   if (millis() - lastPrint < PRINT_INTERVAL_MS) return;
@@ -234,15 +219,10 @@ void printStatus() {
   portENTER_CRITICAL(&pulseMux);
   unsigned long turns = wheelTurns;
   portEXIT_CRITICAL(&pulseMux);
-#if UPLOAD_SPEED
   char link[48];
-  if (WiFi.status() != WL_CONNECTED) snprintf(link, sizeof link, "Wi-Fi not connected");
-  else if (lastUploadStatus == 0) snprintf(link, sizeof link, "online, first upload pending");
-  else if (lastUploadStatus == 200) snprintf(link, sizeof link, "sent OK (%lu total)", uploadsOk);
-  else snprintf(link, sizeof link, "upload failed (%d)", lastUploadStatus);
-#else
-  const char *link = "offline mode";
-#endif
+  if (!phoneConnected()) snprintf(link, sizeof link, "BLE: waiting for phone");
+  else if (zoneUpdatedMs == 0) snprintf(link, sizeof link, "BLE: phone connected, no zone yet");
+  else snprintf(link, sizeof link, "BLE: zone %lus ago (%lu writes)", (millis() - zoneUpdatedMs) / 1000, zoneWrites);
   // Sensor pin: HIGH = magnet away (open), LOW = magnet near (closed). Stuck on one value while
   // the wheel turns means the sensor is not switching (power, wiring or magnet distance).
   Serial.printf("Speed %5.1f km/h | wheel turns %lu | sensor %s | zone %s | brake %s | %s\n", limitedSpeedKmh,
@@ -260,21 +240,15 @@ void setup() {
 
   Serial.printf("\nReed switch on GPIO %d, wheel circumference %.2f m\n", REED_PIN, WHEEL_CIRCUMFERENCE_M);
   Serial.printf("Brakes in orange/red zones above %.0f km/h\n", BRAKE_SPEED_KMH);
-#if UPLOAD_SPEED
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.printf("Connecting to Wi-Fi \"%s\", reporting to %s\n", WIFI_SSID, SPEED_URL);
-  xTaskCreatePinnedToCore(reportTask, "speedReport", 12288, nullptr, 1, nullptr, 0);
-#else
-  Serial.println("Offline mode (no secrets.h): printing speed only. No zone info, so it never brakes.");
-#endif
+  setupBluetooth();
+  Serial.printf("Bluetooth: advertising as \"%s\". Open the Roadwatch page and press Connect bike.\n", BLE_NAME);
 }
 
 void loop() {
   updateSpeedFilter();
   runZoneBrake();
   updateBrakeServo();
+  notifySpeed();
   printStatus();
   delay(5);
 }

@@ -70,6 +70,16 @@ Denied permission, unavailable GPS, and network failures are shown in the UI.
 Background/locked-screen tracking is not guaranteed. Maps/Leaflet/fonts use internet
 resources; coordinate entry and the API still work if the map cannot load.
 
+## Rider bike link (Bluetooth)
+
+The rider board (`firmware/rider-nano`) has no Wi-Fi. It advertises over Bluetooth Low Energy as
+**Roadwatch Rider**. On the rider's phone, open the site and press **Connect bike**. The page then
+receives the wheel speed once a second and posts it to `/api/rider/speed`. It also writes the zone
+from the reply (none/orange/red) back to the board, which brakes above 10 km/h in orange/red zones.
+If the page closes or the server is unreachable, the board forgets the zone after 5 s and releases
+the brake. Web Bluetooth needs Chrome or Edge on Android or desktop over HTTPS. iPhone Safari does
+not support it (the Bluefy browser does). The firmware needs the `NimBLE-Arduino` 2.x library.
+
 ## API
 
 JSON requests/responses; decimal-degree `lat`/`lon`, metres for distances, UTC ISO
@@ -84,7 +94,7 @@ which location, area, count, and colour apply.
 | `POST /api/hazards` | `{"source":"mock"}` or `{"source":"ttgo"}`; server attaches effective location |
 | `GET /api/hazards` | Nearby areas relative to shared device position; optional `radius` in metres |
 | `GET /api/hazards?lat=45.5&lon=-73.6&radius=100` | Query relative to explicit coordinates |
-| `POST /api/rider/speed` | Rider firmware wheel speed: `{"speed_kmh":18.5}` (0–100); stale after 5 s |
+| `POST /api/rider/speed` | Rider wheel speed (relayed by the page over Bluetooth): `{"speed_kmh":18.5}` (0–100); stale after 5 s. Reply includes the brake `zone` |
 | `POST /api/demo/reset` | JSON `{}` clears all areas/incidents |
 
 Areas contain `id`, `lat`, `lon`, `radius_m`, `incident_count`, `status`, and

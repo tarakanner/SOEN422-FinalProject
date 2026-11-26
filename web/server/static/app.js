@@ -496,7 +496,110 @@ $("share-phone").addEventListener("click", async () => {
   sample();
 });
 
-window.addEventListener("pagehide", () => { stopSharing(); stopRide(); });
+/* Bike brake link over Web Bluetooth. The rider board has no Wi-Fi: it notifies its wheel speed to this
+   page, the page posts it to the server, and writes the zone from the server's reply back to the board.
+   If this page stops relaying, the board forgets the zone after 5 s and releases the brake.
+   UUIDs must match firmware/rider-nano/rider-nano.ino. */
+const BIKE_SERVICE = "6f0c1e10-7d2a-4b8e-9c55-2a4e0f7b9d01";
+const BIKE_SPEED = "6f0c1e11-7d2a-4b8e-9c55-2a4e0f7b9d01";
+const BIKE_ZONE = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";
+const ZONE_CODES = { orange: 1, red: 2 };
+let bike = null; // { device, zoneChar, connecting, relaying }
+
+function bikeMessage(message, warning = false) {
+  $("bike-message").textContent = message;
+  $("bike-message").classList.toggle("warning", warning);
+}
+
+function renderBike() {
+  $("bike-connect").textContent = bike ? "Disconnect bike" : "Connect bike";
+  $("bike-connect").disabled = !!bike?.connecting;
+}
+
+async function connectBike(current) {
+  current.connecting = true;
+  renderBike();
+  try {
+    const server = await current.device.gatt.connect();
+    const service = await server.getPrimaryService(BIKE_SERVICE);
+    const speedChar = await service.getCharacteristic(BIKE_SPEED);
+    current.zoneChar = await service.getCharacteristic(BIKE_ZONE);
+    // A property, not addEventListener: reconnects can return the same object, and must not add a second handler.
+    speedChar.oncharacteristicvaluechanged = (event) => relayBikeSpeed(current, event.target.value.getFloat32(0, true));
+    await speedChar.startNotifications();
+    if (bike === current) bikeMessage(`Connected to ${current.device.name || "bike"}. Waiting for the first speed reading…`);
+  } finally {
+    current.connecting = false;
+    renderBike();
+  }
+}
+
+async function relayBikeSpeed(current, speed) {
+  // Readings arrive once a second; skip one if the previous upload is still in flight.
+  if (bike !== current || current.relaying || !Number.isFinite(speed)) return;
+  current.relaying = true;
+  try {
+    const reply = await api("/api/rider/speed", "POST", { speed_kmh: Math.min(100, Math.max(0, speed)) });
+    if (bike !== current) return;
+    const zone = reply.zone?.status;
+    const code = Uint8Array.of(ZONE_CODES[zone] ?? 0);
+    await (current.zoneChar.writeValueWithoutResponse ? current.zoneChar.writeValueWithoutResponse(code) : current.zoneChar.writeValue(code));
+    bikeMessage(`Bike connected · ${speed.toFixed(1)} km/h · ${zone ? `inside ${zone} zone` : "no brake zone"}`, !!zone);
+  } catch (error) {
+    if (bike === current) bikeMessage(`Relay failed: ${error.message} The bike releases its brake if this continues for 5 s.`, true);
+  } finally {
+    current.relaying = false;
+  }
+}
+
+async function onBikeDisconnected(current) {
+  if (bike !== current) return; // Disconnected on purpose.
+  for (let attempt = 1; attempt <= 5 && bike === current; attempt += 1) {
+    bikeMessage(`Bike link lost. Reconnecting (attempt ${attempt} of 5)…`, true);
+    await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+    if (bike !== current) return;
+    try { await connectBike(current); return; } catch { /* Try again. */ }
+  }
+  if (bike !== current) return;
+  bike = null;
+  renderBike();
+  bikeMessage("Bike link lost. Make sure the bike is powered and nearby, then press Connect bike.", true);
+}
+
+function disconnectBike(message) {
+  if (!bike) return;
+  const { device } = bike;
+  bike = null;
+  if (device.gatt.connected) device.gatt.disconnect();
+  renderBike();
+  if (message) bikeMessage(message);
+}
+
+$("bike-connect").addEventListener("click", async () => {
+  if (bike) { disconnectBike("Bike disconnected. Its brake releases within 5 s."); return; }
+  if (!window.isSecureContext || !navigator.bluetooth) {
+    bikeMessage("Bluetooth needs Chrome or Edge (Android or desktop) over HTTPS. iPhone Safari does not support it; try the Bluefy browser.", true);
+    return;
+  }
+  let device;
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [BIKE_SERVICE] }] });
+  } catch (error) {
+    bikeMessage(error.name === "NotFoundError" ? "No bike selected." : `Bluetooth unavailable: ${error.message}`, error.name !== "NotFoundError");
+    return;
+  }
+  const current = { device, zoneChar: null, connecting: false, relaying: false };
+  bike = current;
+  device.addEventListener("gattserverdisconnected", () => onBikeDisconnected(current));
+  try {
+    await connectBike(current);
+  } catch (error) {
+    if (bike === current) disconnectBike();
+    bikeMessage(`Could not connect to the bike: ${error.message}`, true);
+  }
+});
+
+window.addEventListener("pagehide", () => { stopSharing(); stopRide(); disconnectBike(); });
 setInterval(refresh, 2000);
 setInterval(renderStatus, 500);
 refresh();
