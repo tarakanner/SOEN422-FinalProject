@@ -18,10 +18,26 @@ compile() {
 }
 require_port() {
   if [[ -z "$PORT" ]]; then
-    echo 'Supply the TTGO USB port as the second argument. Available ports:' >&2
-    "$CLI" board list
-    exit 1
+    shopt -s nullglob
+    local ports=(/dev/cu.usbserial* /dev/cu.usbmodem*)
+    if [[ ${#ports[@]} -eq 1 ]]; then
+      PORT="${ports[0]}"
+      echo "Using USB port: $PORT"
+    else
+      echo 'Supply the TTGO USB port explicitly; could not identify one unique USB device.' >&2
+      "$CLI" board list
+      exit 1
+    fi
   fi
+}
+upload() {
+  require_port
+  compile
+  "$CLI" upload --fqbn esp32:esp32:esp32:UploadSpeed=115200 --port "$PORT" --input-dir "$BUILD" "$SKETCH"
+}
+monitor() {
+  require_port
+  exec "$CLI" monitor --port "$PORT" --config baudrate=115200,dtr=off,rts=off
 }
 case "${1:-compile}" in
   setup)
@@ -31,14 +47,8 @@ case "${1:-compile}" in
     ;;
   ports) "$CLI" board list ;;
   compile) compile ;;
-  upload)
-    require_port
-    compile
-    "$CLI" upload --fqbn esp32:esp32:esp32:UploadSpeed=115200 --port "$PORT" --input-dir "$BUILD" "$SKETCH"
-    ;;
-  monitor)
-    require_port
-    exec "$CLI" monitor --port "$PORT" --config baudrate=115200,dtr=off,rts=off
-    ;;
-  *) echo 'Usage: bash scripts/reporter.sh {setup|ports|compile|upload|monitor} [USB_PORT]' >&2; exit 2 ;;
+  upload) upload ;;
+  monitor) monitor ;;
+  run) upload; monitor ;;
+  *) echo 'Usage: bash scripts/reporter.sh {setup|ports|compile|upload|monitor|run} [USB_PORT]' >&2; exit 2 ;;
 esac

@@ -301,12 +301,14 @@ function renderRiderSpeed() {
   const label = $("rider-speed");
   if (!rider || rider.speed_kmh === null) {
     label.textContent = "no signal";
+    label.title = "No rider speed received yet.";
     label.classList.add("stale");
     return;
   }
   const age = rider.age_seconds + elapsedSeconds();
   const fresh = age < rider.stale_after_seconds;
-  label.textContent = fresh ? `${rider.speed_kmh.toFixed(1)} km/h` : `no signal (last ${Math.round(age)} s ago)`;
+  label.textContent = fresh ? `${rider.speed_kmh.toFixed(1)} km/h` : "no recent signal";
+  label.title = `Last rider speed received ${Math.round(age)} seconds ago.`;
   label.classList.toggle("stale", !fresh);
 }
 

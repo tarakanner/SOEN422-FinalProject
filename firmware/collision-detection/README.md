@@ -19,6 +19,31 @@ is initialized/read. Runtime sampling checks I2C transfer results directly.
 
 ## Run from the repository root
 
+For a complete run, turn on your configured hotspot and connect the TTGO over USB:
+
+```sh
+make ttgo
+```
+
+This compiles, uploads, and opens the serial monitor. The Reporter joins the
+hotspot automatically using ignored `secrets.h`; there is no password on the
+command line. The firmware keeps running after Ctrl-C closes the monitor and
+also reconnects on power-up without a Mac command.
+
+If more than one USB serial device is connected, specify the TTGO:
+
+```sh
+make ttgo SERIAL_PORT=/dev/cu.usbserial-57450005571
+```
+
+Other targets: `make ttgo-setup` installs dependencies, `make ttgo-upload`
+compiles/uploads, and `make ttgo-monitor` opens Serial without reflashing.
+A single macOS USB serial port is detected automatically; otherwise specify
+`SERIAL_PORT` (or `REPORTER_PORT` for the shell script). Close other serial
+monitors before uploading.
+
+The equivalent explicit CLI helper commands are:
+
 ```sh
 bash scripts/reporter.sh ports
 bash scripts/reporter.sh compile

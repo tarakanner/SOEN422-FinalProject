@@ -20,7 +20,7 @@
   </header>
   <main>
     <div class="intro">
-      <div class="intro-copy"><p class="eyebrow">FOR THE BUMPS ALONG THE WAY.</p><h1><span>Small impacts.</span><span class="title-second">Shared awareness.</span></h1><p class="subtitle">One bump. A little local knowledge.<br>Reported road impacts, shared on a live map.</p></div>
+      <div class="intro-copy"><h1><span>Small impacts.</span><span class="title-second">Shared awareness.</span></h1><p class="subtitle">Reported road impacts, shared on a live map.</p></div>
       <div class="hero-illustration" aria-hidden="true">
         <svg class="hero-art" viewBox="0 0 290 205" fill="none" xmlns="http://www.w3.org/2000/svg">
           <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
@@ -43,50 +43,52 @@
         <p class="hero-art-caption">A heads-up for what’s ahead.</p>
       </div>
     </div>
-    <div class="workspace-bar"><span class="workspace-label"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="6"/><path d="M10 0v6m0 8v6M0 10h6m8 0h6"/></svg> Your road, in real time</span><div class="connection"><span id="connection-dot" class="dot"></span><span id="connection-text" role="status">Connecting to server…</span></div></div>
+    <div class="workspace-bar"><span class="workspace-label"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="6"/><path d="M10 0v6m0 8v6M0 10h6m8 0h6"/></svg> Your road, in real time</span><div class="workspace-actions"><button id="reset" class="text-button reset-action">Reset demo data</button><div class="connection"><span id="connection-dot" class="dot"></span><span id="connection-text" role="status">Connecting to server…</span></div></div></div>
     <section class="workspace" aria-label="Pothole area demo">
-      <aside class="sidebar">
-        <section class="panel device-panel" aria-labelledby="device-heading">
-          <div class="section-heading"><h2 id="device-heading">Device location</h2><span class="small-tag">Shared device</span></div>
-          <div class="location-title"><span id="location-icon" aria-hidden="true">◎</span><strong id="location-status">Waiting for location</strong></div>
-          <p id="location-detail" class="muted">Connect your phone or choose a test location to begin.</p>
-          <p id="coordinates" class="coordinates">— / —</p>
-          <button id="share-phone" class="button primary">Use this phone’s location</button>
-          <div class="button-row"><button id="use-phone" class="button">Use phone location</button><button id="stop-sharing" class="button" hidden>Stop sharing</button></div>
-          <p id="phone-message" class="hint" role="status">Your laptop displays the phone’s location. Keep the phone page open while sharing.</p>
-        </section>
-        <section class="panel" aria-labelledby="bike-heading">
-          <div class="section-heading"><h2 id="bike-heading">Bike brake link</h2><span class="small-tag">Bluetooth</span></div>
-          <button id="bike-connect" class="button primary">Connect bike</button>
-          <p id="bike-message" class="hint" role="status">On the rider’s phone, connect to the bike. This page relays its wheel speed to the server and sends the brake zone back. Keep the page open while riding.</p>
-        </section>
-        <section class="panel" aria-labelledby="test-heading">
-          <div class="section-heading"><h2 id="test-heading">Test controls</h2><span class="small-tag">SIMULATED</span></div>
-          <button id="select-map" class="button" aria-pressed="false">Pick test location on map</button>
-          <form id="location-form">
-            <div class="coordinate-fields"><label>Latitude<input id="lat" name="lat" type="number" min="-90" max="90" step="any" inputmode="decimal" placeholder="45.4973" required></label><label>Longitude<input id="lon" name="lon" type="number" min="-180" max="180" step="any" inputmode="decimal" placeholder="-73.5789" required></label></div>
-            <button class="button" type="submit">Apply test location</button>
-          </form>
-          <button id="collision" class="button collision" disabled><span aria-hidden="true">＋</span> Mock collision</button>
-          <p class="hint">One press adds one incident at the shared device location.</p>
-        </section>
-        <section class="panel" aria-labelledby="ride-heading">
+      <aside class="sidebar" aria-label="Demo controls">
+        <section class="panel ride-panel" aria-labelledby="ride-heading">
           <div class="section-heading"><h2 id="ride-heading">Ride simulation</h2><span class="small-tag">SIMULATED</span></div>
+          <label class="ride-speed">Speed<select id="ride-speed"><option value="device" selected>From rider device (live)</option><option value="15">Easy · 15 km/h</option><option value="25">Commute · 25 km/h</option><option value="80">Fast-forward · 80 km/h</option></select></label>
           <button id="draw-route" class="button" aria-pressed="false">Draw route on map</button>
           <div class="button-row"><button id="ride-start" class="button primary" disabled>Start ride</button><button id="ride-clear" class="button" disabled>Clear route</button></div>
-          <p class="rider-speed">Rider device speed <strong id="rider-speed">no signal</strong></p>
-          <label class="ride-speed">Speed<select id="ride-speed"><option value="device" selected>From rider device (live)</option><option value="15">Easy · 15 km/h</option><option value="25">Commute · 25 km/h</option><option value="80">Fast-forward · 80 km/h</option></select></label>
-          <p id="ride-message" class="hint" role="status">Draw a route, select a speed, and start the ride. Travel publishes timestamped simulated positions. Use Mock collision or the Reporter to add incidents.</p>
+          <p id="ride-message" class="hint" role="status">Draw a route, choose a speed, then start riding.</p>
+          <button id="collision" class="button collision" disabled><span aria-hidden="true">＋</span> Mock collision</button>
+          <p class="rider-speed">Rider device <strong id="rider-speed">no signal</strong></p>
         </section>
-        <section class="panel reset-panel"><div><h2>A clean slate?</h2><p class="hint">Clear all areas and incident counts.</p></div><button id="reset" class="text-button">Reset demo data</button></section>
-        <div id="feedback" class="feedback" role="status" aria-live="polite">Select a location, then add a mock collision.</div>
+        <section class="panel device-panel" aria-labelledby="device-heading">
+          <div class="section-heading"><h2 id="device-heading">Device location</h2><span class="small-tag">Shared</span></div>
+          <div class="location-title"><span id="location-icon" aria-hidden="true">◎</span><strong id="location-status">Waiting for location</strong></div>
+          <p id="coordinates" class="coordinates">— / —</p>
+          <details class="setup-details">
+            <summary>Location settings</summary>
+            <div class="details-body">
+              <p id="location-detail" class="muted">Connect your phone or choose a test location to begin.</p>
+              <button id="share-phone" class="button primary">Use this phone’s location</button>
+              <div class="button-row"><button id="use-phone" class="button">Use phone location</button><button id="stop-sharing" class="button" hidden>Stop sharing</button></div>
+              <p id="phone-message" class="hint" role="status">Keep the phone page open while sharing.</p>
+              <div class="setup-divider"><h3>Fixed test location</h3><button id="select-map" class="button" aria-pressed="false">Pick test location on map</button></div>
+              <form id="location-form">
+                <div class="coordinate-fields"><label>Latitude<input id="lat" name="lat" type="number" min="-90" max="90" step="any" inputmode="decimal" placeholder="45.4973" required></label><label>Longitude<input id="lon" name="lon" type="number" min="-180" max="180" step="any" inputmode="decimal" placeholder="-73.5789" required></label></div>
+                <button class="button" type="submit">Apply test location</button>
+              </form>
+            </div>
+          </details>
+        </section>
+        <details class="panel connection-panel">
+          <summary><span>Bike brake link</span><span class="small-tag">Bluetooth</span></summary>
+          <div class="details-body">
+            <button id="bike-connect" class="button primary">Connect bike</button>
+            <p id="bike-message" class="hint" role="status">Connect on the rider’s phone to relay wheel speed and brake zones. Keep that page open.</p>
+          </div>
+        </details>
+        <div id="feedback" class="feedback" role="status" aria-live="polite">Ready for a ride? Draw a route on the map.</div>
       </aside>
       <section class="map-panel" aria-labelledby="map-heading">
         <div class="map-heading"><div><p class="eyebrow">THE BIGGER PICTURE</p><h2 id="map-heading">Road conditions</h2></div><button id="centre" class="button compact" disabled>Centre on device</button></div>
         <div class="stats" aria-label="Report totals"><div><strong id="total-incidents">0</strong><span>INCIDENTS</span></div><div><strong id="total-areas">0</strong><span>AREAS</span></div><div><strong id="total-red">0</strong><span>RED AREAS</span></div></div>
         <div class="map-wrap"><div id="map" aria-label="Interactive map of pothole areas"></div><p id="map-notice" class="map-notice" role="status" hidden></p><span class="map-chip">25 m fixed radius · <span id="map-mode">No location</span></span></div>
         <div class="legend" aria-label="Area colour thresholds"><span class="legend-label">INCIDENTS PER AREA</span><span><i class="swatch yellow"></i>Yellow <b>1–2</b></span><span><i class="swatch orange"></i>Orange <b>3–9</b></span><span><i class="swatch red"></i>Red <b>10+</b></span></div>
-        <div class="area-summary"><div class="area-summary-heading"><h3>Reported areas</h3><span>Select an area to take a closer look.</span></div><p id="empty-areas" class="muted">A clean map, for now. Your first report starts an area.</p><ul id="area-list"></ul></div>
+        <details class="area-summary"><summary>Reported areas</summary><div class="area-summary-body"><p id="empty-areas" class="muted">A clean map, for now. Your first report starts an area.</p><ul id="area-list"></ul></div></details>
       </section>
     </section>
     <footer><span><strong>roadwatch</strong> &nbsp; Small reports. A shared picture.</span><span class="footer-note">Counts are incidents, not unique potholes.<br>SOEN 422 bench prototype · Not validated for riding safety.</span></footer>

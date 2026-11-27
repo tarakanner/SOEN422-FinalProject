@@ -38,9 +38,24 @@ the path (relative paths resolve from `web/`; absolute paths work as well).
 Counts survive restarts; a new server session requires a new phone fix
 or a new manual test location. Run only one application instance for this demo.
 
+## Run the Reporter
+
+Turn on the hotspot configured in the local, ignored
+`firmware/collision-detection/secrets.h`, connect the TTGO over USB, then run:
+
+```sh
+make ttgo       # Compile, upload, and open Serial; firmware joins the hotspot
+```
+
+With multiple USB boards, add `SERIAL_PORT=/dev/cu.usbserial-57450005571`.
+Use `make ttgo-monitor` to view a board that is already programmed, and
+`make ttgo-setup` on a new machine. See the [firmware guide](firmware/collision-detection/README.md)
+for credentials, dependencies and calibration. Ctrl-C closes the monitor; the
+board continues detecting and uploading.
+
 ## Try the demo
 
-1. Choose **Pick test location on map**, tap a point, then **Apply test location**.
+1. Open **Location settings**, then choose **Pick test location on map**, tap a point, then **Apply test location**.
    Alternatively, enter latitude/longitude (for example `45.4973`, `-73.5789`).
 2. Press **Mock collision**. Each accepted press adds one incident to the nearest
    area within 25 m, or starts a new area. Centres stay fixed. Yellow = 1–2,
@@ -74,7 +89,8 @@ resources; coordinate entry and the API still work if the map cannot load.
 
 ## Test mock travel and impact placement
 
-1. Draw a route on the map, then choose a fixed speed and press **Start ride**.
+1. Use **Ride simulation** beside the map: draw a route, choose a fixed speed,
+   then press **Start ride**.
    For live mock speed, choose **From rider device (live)** and run
    `python3 scripts/mock_rider_speed.py` (add
    `--url https://roadwatchproject.pythonanywhere.com` for the hosted demo).
