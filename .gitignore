@@ -7,3 +7,7 @@ __pycache__/
 
 # Old rider firmware Wi-Fi credentials (no longer used; the rider links over Bluetooth)
 firmware/rider-nano/secrets.h
+
+# Reporter Arduino libraries and build output
+/.arduino/
+firmware/collision-detection/secrets.h
