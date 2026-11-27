@@ -4,6 +4,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <time.h>
+#include <sys/time.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -20,6 +21,7 @@ constexpr uint32_t MAX_EVENT_AGE_MS = 5000;
 struct Impact {
   float deviationG;
   uint32_t detectedMs;
+  int64_t detectedEpochMs;
 };
 QueueHandle_t impacts = nullptr;
 
@@ -41,14 +43,21 @@ void sendImpact(const Impact &impact) {
     return;
   }
   http.addHeader("Content-Type", "application/json");
-  char body[96];
-  snprintf(body, sizeof body, "{\"source\":\"ttgo\",\"impact\":%.3f,\"impact_unit\":\"g\"}",
-           impact.deviationG);
+  const time_t seconds = impact.detectedEpochMs / 1000;
+  struct tm utc;
+  gmtime_r(&seconds, &utc);
+  char date[24], detectedAt[32];
+  strftime(date, sizeof date, "%Y-%m-%dT%H:%M:%S", &utc);
+  snprintf(detectedAt, sizeof detectedAt, "%s.%03dZ", date, (int)(impact.detectedEpochMs % 1000));
+  char body[160];
+  snprintf(body, sizeof body,
+           "{\"source\":\"ttgo\",\"impact\":%.3f,\"impact_unit\":\"g\",\"detected_at\":\"%s\"}",
+           impact.deviationG, detectedAt);
   const int status = http.POST(body);
   if (status == 201) {
     Serial.printf("CLOUD accepted: %s\n", http.getString().c_str());
   } else if (status == 409) {
-    Serial.println("CLOUD rejected: select a manual test location on the map, or keep phone location fresh.");
+    Serial.printf("CLOUD rejected: %s\n", http.getString().c_str());
   } else if (status < 0) {
     Serial.printf("CLOUD upload uncertain: %s; check map count before another test. No retry.\n",
                   http.errorToString(status).c_str());
@@ -144,7 +153,14 @@ void queueImpact(float deviationG, uint32_t detectedMs) {
     Serial.println("CLOUD skipped: Wi-Fi/time not ready. Impact remains in serial only.");
     return;
   }
-  const Impact impact{deviationG, detectedMs};
+  // Capture UTC now, correcting for the few milliseconds since the sensor
+  // trigger. Freeze it in the queue so upload latency or later SNTP corrections
+  // cannot move the event timestamp. Unsigned subtraction handles millis wrap.
+  struct timeval utc;
+  gettimeofday(&utc, nullptr);
+  const int64_t detectedEpochMs = int64_t(utc.tv_sec) * 1000 + utc.tv_usec / 1000
+                                 - uint32_t(millis() - detectedMs);
+  const Impact impact{deviationG, detectedMs, detectedEpochMs};
   if (xQueueSend(impacts, &impact, 0) != pdTRUE) {
     Serial.println("CLOUD skipped: upload queue full.");
   }

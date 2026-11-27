@@ -4,6 +4,8 @@ import math
 import os
 import sqlite3
 import time
+import tempfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +17,9 @@ STALE_SECONDS = 15
 RIDER_STALE_SECONDS = 5
 MAX_SPEED_KMH = 100
 EARTH_RADIUS_M = 6_371_000
+GPS_HISTORY_SECONDS = 60
+MAX_REPORT_AGE_SECONDS = 30
+MAX_FIX_OFFSET_SECONDS = 5
 
 
 def distance_m(lat1, lon1, lat2, lon2):
@@ -67,18 +72,18 @@ def body():
     return data
 
 
-def captured_time(value):
+def captured_time(value, name="captured_at"):
     if not isinstance(value, str):
-        raise APIError("captured_at must be an ISO 8601 timestamp with a timezone.")
+        raise APIError(f"{name} must be an ISO 8601 timestamp with a timezone.")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
             raise ValueError()
         timestamp = parsed.timestamp()
     except (ValueError, OverflowError):
-        raise APIError("captured_at must be an ISO 8601 timestamp with a timezone.") from None
+        raise APIError(f"{name} must be an ISO 8601 timestamp with a timezone.") from None
     if timestamp < 0 or timestamp > now() + 2:
-        raise APIError("captured_at is invalid or more than 2 seconds in the future.")
+        raise APIError(f"{name} is invalid or more than 2 seconds in the future.")
     # Tolerate small phone/server clock skew without extending freshness.
     return min(timestamp, now())
 
@@ -89,13 +94,13 @@ def device_state(row, timestamp):
     phone = None if age is None else {
         "lat": row["phone_lat"], "lon": row["phone_lon"],
         "accuracy_m": row["accuracy_m"], "captured_at": iso(row["captured_at"]),
-        "age_seconds": age,
+        "age_seconds": age, "source": row["phone_source"],
     }
     if row["mode"] == "manual":
         position = {"lat": row["manual_lat"], "lon": row["manual_lon"], "source": "manual"}
         status = "manual"
     else:
-        position = None if phone is None else {**phone, "source": "phone"}
+        position = phone
         status = phone_status
     return {"id": "demo-1", "mode": row["mode"], "status": status,
             "position": position, "phone": phone, "phone_status": phone_status,
@@ -138,12 +143,67 @@ def effective_position(connection, timestamp):
     return state["position"]
 
 
+def report_position(connection, received_at, detected_at):
+    """Use historical phone fixes for timestamped events; preserve manual/legacy behavior."""
+    device = connection.execute("SELECT * FROM device WHERE id=1").fetchone()
+    if device["mode"] == "manual" or detected_at is None:
+        return {**effective_position(connection, received_at),
+                "method": "manual" if device["mode"] == "manual" else "arrival"}
+    source = device["phone_source"]
+    before = connection.execute(
+        "SELECT * FROM phone_fixes WHERE source=? AND captured_at<=? ORDER BY captured_at DESC LIMIT 1",
+        (source, detected_at)).fetchone()
+    after = connection.execute(
+        "SELECT * FROM phone_fixes WHERE source=? AND captured_at>=? ORDER BY captured_at LIMIT 1",
+        (source, detected_at)).fetchone()
+    nearby = [fix for fix in (before, after) if fix is not None
+              and abs(fix["captured_at"] - detected_at) <= MAX_FIX_OFFSET_SECONDS]
+    if not nearby:
+        raise APIError("No location fix within 5 seconds of the impact time. Keep phone sharing or the simulated ride active.",
+                       "impact_location_unavailable", 409)
+    if len(nearby) == 2 and before["captured_at"] < after["captured_at"]:
+        fraction = (detected_at - before["captured_at"]) / (after["captured_at"] - before["captured_at"])
+        # Shortest longitude arc also handles a crossing of the date line.
+        lon_delta = (after["lon"] - before["lon"] + 180) % 360 - 180
+        return {"lat": before["lat"] + fraction * (after["lat"] - before["lat"]),
+                "lon": (before["lon"] + fraction * lon_delta + 180) % 360 - 180,
+                "source": source, "method": "interpolated",
+                "fix_offset_seconds": max(detected_at - before["captured_at"], after["captured_at"] - detected_at),
+                "accuracy_m": max(before["accuracy_m"], after["accuracy_m"])}
+    fix = min(nearby, key=lambda row: abs(row["captured_at"] - detected_at))
+    offset = abs(fix["captured_at"] - detected_at)
+    return {"lat": fix["lat"], "lon": fix["lon"], "source": source,
+            "method": "exact" if offset == 0 else "nearest", "fix_offset_seconds": offset,
+            "accuracy_m": fix["accuracy_m"]}
+
+
 def area_data(row):
     count = row["incident_count"]
     return {"id": row["id"], "lat": row["lat"], "lon": row["lon"],
             "radius_m": AREA_RADIUS_M, "incident_count": count,
             "status": "red" if count >= 10 else "orange" if count >= 3 else "yellow",
             "created_at": iso(row["created_at"])}
+
+
+def backup_before_location_upgrade(connection, database):
+    """Keep a consistent pre-migration snapshot, atomically, alongside the database."""
+    required = {"incidents": {"detected_at", "location_method"},
+                "device": {"phone_source"}, "phone_fixes": {"source"}}
+    needs_upgrade = False
+    for table, expected in required.items():
+        columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+        needs_upgrade |= bool(columns) and not expected <= columns
+    target = Path(str(database) + ".before-impact-time.sqlite3")
+    if not needs_upgrade or target.exists():
+        return
+    fd, temporary = tempfile.mkstemp(dir=target.parent, suffix=".sqlite3")
+    os.close(fd)
+    try:
+        with closing(sqlite3.connect(temporary)) as backup:
+            connection.backup(backup)
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def create_app(test_config=None):
@@ -162,10 +222,22 @@ def create_app(test_config=None):
 
     with app.app_context():
         connection = db()
+        backup_before_location_upgrade(connection, app.config["DATABASE"])
         connection.executescript(Path(__file__).with_name("schema.sql").read_text())
+        # Additive migration for databases created before impact-time positioning.
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(incidents)")}
+        if "detected_at" not in columns:
+            connection.execute("ALTER TABLE incidents ADD COLUMN detected_at REAL")
+        if "location_method" not in columns:
+            connection.execute("ALTER TABLE incidents ADD COLUMN location_method TEXT NOT NULL DEFAULT 'arrival'")
+        for table, column in (("device", "phone_source"), ("phone_fixes", "source")):
+            columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+            if column not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT 'phone'")
         # A new server session requires a new phone fix or explicit test selection.
         connection.execute("UPDATE device SET mode='phone', phone_lat=NULL, phone_lon=NULL, "
-                           "accuracy_m=NULL, captured_at=NULL, manual_lat=NULL, manual_lon=NULL WHERE id=1")
+                           "accuracy_m=NULL, captured_at=NULL, manual_lat=NULL, manual_lon=NULL, phone_source='phone' WHERE id=1")
+        connection.execute("DELETE FROM phone_fixes")
         connection.commit()
 
     @app.errorhandler(APIError)
@@ -208,14 +280,23 @@ def create_app(test_config=None):
         data = body()
         lat, lon = coordinates(data)
         accuracy = number(data.get("accuracy_m"), "accuracy_m", 0, 40_100_000)
+        source = data.get("source", "phone")
+        if source not in ("phone", "simulated"):
+            raise APIError("Location source must be phone or simulated.")
         captured = captured_time(data.get("captured_at"))
         connection = db()
         connection.execute("BEGIN IMMEDIATE")
-        old = connection.execute("SELECT captured_at FROM device WHERE id=1").fetchone()[0]
-        if old is not None and captured <= old:
+        old = connection.execute("SELECT captured_at, phone_source FROM device WHERE id=1").fetchone()
+        if old["captured_at"] is not None and captured <= old["captured_at"]:
             raise APIError("This phone fix is not newer than the stored fix.", "old_location", 409)
-        connection.execute("UPDATE device SET phone_lat=?, phone_lon=?, accuracy_m=?, captured_at=? WHERE id=1",
-                           (lat, lon, accuracy, captured))
+        # Never interpolate a simulated journey with a real phone's GPS points.
+        if source != old["phone_source"]:
+            connection.execute("DELETE FROM phone_fixes")
+        connection.execute("UPDATE device SET phone_lat=?, phone_lon=?, accuracy_m=?, captured_at=?, phone_source=? WHERE id=1",
+                           (lat, lon, accuracy, captured, source))
+        connection.execute("INSERT INTO phone_fixes (captured_at, lat, lon, accuracy_m, source) VALUES (?, ?, ?, ?, ?)",
+                           (captured, lat, lon, accuracy, source))
+        connection.execute("DELETE FROM phone_fixes WHERE captured_at<?", (now() - GPS_HISTORY_SECONDS,))
         device = device_state(connection.execute("SELECT * FROM device WHERE id=1").fetchone(), now())
         connection.commit()
         return jsonify(device=device)
@@ -262,11 +343,17 @@ def create_app(test_config=None):
                 raise APIError("An impact reading requires impact_unit of g or m/s2.")
         elif unit is not None:
             raise APIError("impact_unit requires an impact reading.")
+        detected = None
+        if "detected_at" in data:
+            detected = captured_time(data["detected_at"], "detected_at")
         connection = db()
         # Serialize assignment + increment so simultaneous reports cannot create duplicates or lose counts.
         connection.execute("BEGIN IMMEDIATE")
         timestamp = now()
-        position = effective_position(connection, timestamp)
+        if detected is not None and timestamp - detected > MAX_REPORT_AGE_SECONDS:
+            raise APIError("Impact is more than 30 seconds old.", "impact_expired", 409)
+        connection.execute("DELETE FROM phone_fixes WHERE captured_at<?", (timestamp - GPS_HISTORY_SECONDS,))
+        position = report_position(connection, timestamp, detected)
         candidates = [(distance_m(position["lat"], position["lon"], row["lat"], row["lon"]), row)
                       for row in connection.execute("SELECT * FROM areas ORDER BY created_at, id")]
         candidates = [(distance, row) for distance, row in candidates if distance <= AREA_RADIUS_M + 1e-7]
@@ -278,12 +365,14 @@ def create_app(test_config=None):
                                          (position["lat"], position["lon"], timestamp)).lastrowid
         connection.execute("UPDATE areas SET incident_count=incident_count+1 WHERE id=?", (area_id,))
         incident_id = connection.execute(
-            "INSERT INTO incidents (area_id, lat, lon, location_source, source, created_at, impact, impact_unit) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (area_id, position["lat"], position["lon"], position["source"], source, timestamp, impact, unit)).lastrowid
+            "INSERT INTO incidents (area_id, lat, lon, location_source, source, created_at, impact, impact_unit, "
+            "detected_at, location_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (area_id, position["lat"], position["lon"], position["source"], source, timestamp, impact, unit,
+             detected, position["method"])).lastrowid
         area = area_data(connection.execute("SELECT * FROM areas WHERE id=?", (area_id,)).fetchone())
         connection.commit()
-        return jsonify(incident_id=incident_id, area=area), 201
+        return jsonify(incident_id=incident_id, area=area, detected_at=iso(detected) if detected is not None else None,
+                       location=position), 201
 
     @app.get("/api/hazards")
     def nearby():

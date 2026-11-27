@@ -123,7 +123,10 @@ Then click **Web → Reload**. This fallback applies while WSGI still imports th
 Git checkout. After automation is active, use the Actions workflow instead.
 
 Before future schema-changing releases, back up SQLite with its backup API.
-Source rollback does not undo database migrations.
+Source rollback does not undo database migrations. The impact-time positioning
+upgrade automatically saves `<database>.before-impact-time.sqlite3` using SQLite
+backup before additive schema changes. Keep this snapshot outside the source
+release directory with the persistent database; existing incidents are preserved.
 
 ## Verification and rollback
 

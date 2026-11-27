@@ -1,6 +1,8 @@
 """Pretend to be the rider firmware: POST a changing wheel speed once a second.
 
 Lets you test the web ride simulation ("From rider device (live)") without hardware.
+Draw a route and press Start ride on the matching server webpage. This script
+sends only speed; the running browser publishes timestamped simulated locations.
 
     python3 scripts/mock_rider_speed.py                      # local server (make dev)
     python3 scripts/mock_rider_speed.py --url https://roadwatchproject.pythonanywhere.com

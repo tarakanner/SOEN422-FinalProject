@@ -76,7 +76,7 @@
           <div class="button-row"><button id="ride-start" class="button primary" disabled>Start ride</button><button id="ride-clear" class="button" disabled>Clear route</button></div>
           <p class="rider-speed">Rider device speed <strong id="rider-speed">no signal</strong></p>
           <label class="ride-speed">Speed<select id="ride-speed"><option value="device" selected>From rider device (live)</option><option value="15">Easy · 15 km/h</option><option value="25">Commute · 25 km/h</option><option value="80">Fast-forward · 80 km/h</option></select></label>
-          <p id="ride-message" class="hint" role="status">Draw a route by tapping points on the map, then start the ride. The ride only moves the device; it never reports incidents.</p>
+          <p id="ride-message" class="hint" role="status">Draw a route, select a speed, and start the ride. Travel publishes timestamped simulated positions. Use Mock collision or the Reporter to add incidents.</p>
         </section>
         <section class="panel reset-panel"><div><h2>A clean slate?</h2><p class="hint">Clear all areas and incident counts.</p></div><button id="reset" class="text-button">Reset demo data</button></section>
         <div id="feedback" class="feedback" role="status" aria-live="polite">Select a location, then add a mock collision.</div>

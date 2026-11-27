@@ -5,7 +5,8 @@
 Urban micromobility prototype: report road impacts, group them into pothole areas,
 and display them on a shared map. The Flask website/API is deployed at
 [roadwatchproject.pythonanywhere.com](https://roadwatchproject.pythonanywhere.com/).
-TTGO/Nano hardware integration is still pending. See [deployment and update steps](docs/Deployment.md).
+Reporter impact uploads have passed a bench test; see the [Reporter firmware guide](firmware/collision-detection/README.md).
+See [deployment and update steps](docs/Deployment.md).
 
 ```text
 web/
@@ -63,12 +64,37 @@ ordinary `http://192.168…` URL can use manual tests, but cannot share real loc
 Actual phone geolocation testing needs trusted local HTTPS or the hosted HTTPS
 site above. This repository does not install certificates or create a tunnel.
 
-Fixes expire 15 seconds after capture. Stale position remains visible, but new
-phone-mode incidents are rejected. Accuracy worse than 25 m is shown as a warning,
+Fixes expire 15 seconds after capture. Stale position remains visible, but
+untimestamped phone-mode incidents are rejected. Timestamped TTGO impacts can
+use recent GPS history as described below. Accuracy worse than 25 m is shown as a warning,
 not blocked. Manual test mode overrides phone updates globally and does not expire.
 Denied permission, unavailable GPS, and network failures are shown in the UI.
 Background/locked-screen tracking is not guaranteed. Maps/Leaflet/fonts use internet
 resources; coordinate entry and the API still work if the map cannot load.
+
+## Test mock travel and impact placement
+
+1. Draw a route on the map, then choose a fixed speed and press **Start ride**.
+   For live mock speed, choose **From rider device (live)** and run
+   `python3 scripts/mock_rider_speed.py` (add
+   `--url https://roadwatchproject.pythonanywhere.com` for the hosted demo).
+2. The browser moves along the route using speed and elapsed time. It publishes
+   a timestamped location every second with `source: "simulated"`. Stop real
+   phone location sharing on other screens while using the simulator.
+3. Press **Mock collision** or jolt the connected Reporter. Mock clicks and
+   updated Reporter uploads carry the detection timestamp, so delayed reports
+   use the earlier route position. Simulated locations remain labelled in the
+   shared view and stored incidents; they are not real GPS readings.
+4. Stopping/finishing a ride stops position updates. The last simulated fix
+   becomes stale after 15 seconds, but recent timestamped impacts can still
+   match history for up to 30 seconds. Applying a fixed manual location retains
+   the original static test behavior.
+
+The speed script alone sends speed, without coordinates. A running browser route
+is required for mock travel. Route movement does not create incidents by itself.
+Changing between phone GPS and simulated travel clears the previous source's
+history, so the two journeys are never interpolated together. Area circles keep
+fixed centres and a 25 m radius; they do not mark every individual impact point.
 
 ## Rider bike link (Bluetooth)
 
@@ -89,9 +115,9 @@ which location, area, count, and colour apply.
 | Method and route | Purpose / request |
 | --- | --- |
 | `GET /api/state` | Device mode, effective location/status, rider speed, all areas and totals |
-| `POST /api/device/location` | Phone fix: `lat`, `lon`, `accuracy_m`, `captured_at` |
+| `POST /api/device/location` | Phone fix: `lat`, `lon`, `accuracy_m`, `captured_at`; optional `source` is `phone` (default) or `simulated` |
 | `PUT /api/device/mode` | `{"mode":"phone"}` or `{"mode":"manual","lat":45.4973,"lon":-73.5789}` |
-| `POST /api/hazards` | `{"source":"mock"}` or `{"source":"ttgo"}`; server attaches effective location |
+| `POST /api/hazards` | `{"source":"mock"}` or `{"source":"ttgo","detected_at":"2026-11-27T21:00:00.123Z"}`; server attaches location |
 | `GET /api/hazards` | Nearby areas relative to shared device position; optional `radius` in metres |
 | `GET /api/hazards?lat=45.5&lon=-73.6&radius=100` | Query relative to explicit coordinates |
 | `POST /api/rider/speed` | Rider wheel speed (relayed by the page over Bluetooth): `{"speed_kmh":18.5}` (0–100); stale after 5 s. Reply includes the brake `zone` |
@@ -105,7 +131,29 @@ areas sorted by distance. There is no automatic expiry of areas/incidents.
 Optional impact data requires both `impact` (nonnegative magnitude) and
 `impact_unit` (`g` or `m/s2`); exact sensor interpretation belongs to firmware work.
 Incidents record server acceptance time and preserve mock/TTGO and phone/manual
-source separately. Stale/unavailable location returns HTTP 409 without counting.
+source separately. TTGO and mock uploads may include `detected_at`, an ISO 8601 impact
+timestamp with a timezone. In phone mode, the server uses fixes captured around
+that time rather than the location when the report arrives. It interpolates
+between bracketing fixes when each is within 5 seconds, otherwise uses the
+nearest fix within 5 seconds. No speed-based extrapolation is performed. The
+server prunes GPS history older than 60 seconds on fix/report requests and clears
+it on restart. Timestamped events older than 30 seconds return HTTP 409.
+Timestamped reports can use valid historical fixes even if the latest phone
+position has since gone stale. Without usable history, they return HTTP 409;
+they never fall back to arrival-time phone coordinates. Manual mode continues
+to use the currently selected test location. Older mock and TTGO uploads without
+`detected_at` retain arrival-time behavior and the 15-second freshness limit.
+
+The report response adds `detected_at` and `location`: the actual incident
+coordinates/source plus `method` (`exact`, `interpolated`, `nearest`, `manual`,
+or legacy `arrival`). Phone/simulated-history matches include `fix_offset_seconds` (largest
+source-fix time offset for interpolation) and `accuracy_m` (largest source GPS
+accuracy radius, not a bound on interpolation error). Areas keep their fixed
+centres, so `location` can differ from `area` coordinates. Stored incidents retain
+the event timestamp and matching method. GPS noise, turns between fixes, and
+clock errors still limit the estimate; both devices must share the same journey.
+
+Stale/unavailable location returns HTTP 409 without counting.
 Invalid inputs return 400; JSON is required for writes. Phone fixes must be newer
 than the stored fix; timestamps more than 2 seconds in the future are rejected.
 Duplicate uploads of an old fix cannot refresh its age. Phone/server clocks should
@@ -116,12 +164,13 @@ after an uncertain network result, check counts before sending again.
 
 ```sh
 make test
+node --test web/tests/test_ride_simulation.cjs  # Route-controller tests (Node.js)
 ```
 
 Tests cover area thresholds/boundaries/overlap, shared state, server-side location,
-stale rejection, input validation, concurrent reports, reset, and restart persistence.
-Real phone GPS, TTGO hotspot connectivity, and Nano warnings/braking need hardware
-testing. This is a bench prototype, not a validated riding-safety system.
+stale rejection, impact-time GPS matching, database upgrades, input validation,
+concurrent reports, reset, and restart persistence. Real phone GPS matching during
+motion and Nano warnings/braking need hardware testing. This is a bench prototype, not a validated riding-safety system.
 
 Deployment is tracked in [#24](https://github.com/tarakanner/SOEN422-FinalProject/issues/24),
 using PythonAnywhere Free with its WSGI hosting and persistent SQLite outside the

@@ -104,13 +104,19 @@ function renderStatus() {
   $("draw-route").disabled = !map || !!ride;
   if (!device) return;
   const labels = { manual: "Manual test location", fresh: "Phone location active", stale: "Location stale", unavailable: "Waiting for phone location" };
+  if (device.mode === "phone" && device.phone?.source === "simulated") {
+    labels.fresh = "Simulated travel active";
+    labels.stale = "Simulated travel stopped";
+  }
   $("location-status").textContent = labels[device.status];
   $("map-mode").textContent = labels[device.status];
   const accuracy = device.phone?.accuracy_m;
   $("location-detail").textContent = device.mode === "manual"
     ? "Simulated position shared by both screens. Phone updates will not move it."
     : device.phone
-      ? `Last fix ${Math.floor(device.age)} s ago · accuracy ±${Math.round(accuracy)} m.${accuracy > 25 ? " Accuracy exceeds our 25 m area radius." : ""}${device.status === "stale" ? " New incidents blocked." : ""}`
+      ? device.phone.source === "simulated"
+        ? `Simulated route position · last update ${Math.floor(device.age)} s ago. Keep the ride running to update it.`
+        : `Last fix ${Math.floor(device.age)} s ago · accuracy ±${Math.round(accuracy)} m.${accuracy > 25 ? " Accuracy exceeds our 25 m area radius." : ""}${device.status === "stale" ? " New incidents blocked." : ""}`
       : "Use your phone to share location, or choose a manual test position.";
   $("coordinates").textContent = device.position
     ? `${device.position.lat.toFixed(6)} / ${device.position.lon.toFixed(6)}` : "— / —";
@@ -177,7 +183,7 @@ function renderMap() {
       map.setView(point, 18);
       centredOnce = true;
     }
-    if (!ride && device.mode === "phone" && device.phone) {
+    if (!ride && device.mode === "phone" && device.phone && device.phone.source !== "simulated") {
       if (!accuracyCircle) accuracyCircle = L.circle(point, { weight: 1, color: "#476a9a", fillOpacity: 0.06, interactive: false }).addTo(map);
       accuracyCircle.setLatLng(point).setRadius(device.phone.accuracy_m);
       accuracyCircle.bringToBack();
@@ -199,7 +205,7 @@ function placeDeviceMarker(point) {
   } else deviceMarker.setLatLng(point);
 }
 
-/* Ride simulation: animate the shared device along a drawn route, pushing manual positions to the server.
+/* Ride simulation: animate along a drawn route, pushing timestamped simulated fixes.
    It never reports incidents; it only moves the device so the reporting system can be tested. */
 function rideMessage(message, warning = false) {
   $("ride-message").textContent = message;
@@ -251,7 +257,7 @@ function pointAlong(lengths, distance) {
   return [a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t];
 }
 
-function startRide() {
+async function startRide() {
   if (ride || route.length < 2) return;
   setDrawing(false);
   setPicking(false);
@@ -262,9 +268,23 @@ function startRide() {
   };
   placeDeviceMarker(ride.point);
   map.panTo(ride.point);
-  rideMessage("Riding…");
+  rideMessage("Starting simulated travel…");
   renderStatus();
-  ride.frame = requestAnimationFrame(rideFrame);
+  const current = ride;
+  stopSharing();
+  try {
+    await api("/api/device/mode", "PUT", { mode: "phone" });
+    if (ride !== current) return;
+    current.lastPush = performance.now();
+    await pushRide(current);
+    if (ride !== current) return;
+    await refresh();
+    if (ride !== current) return;
+    rideMessage("Riding with simulated location. Stop real phone sharing on other screens.");
+    current.frame = requestAnimationFrame(rideFrame);
+  } catch (error) {
+    if (ride === current) stopRide(`Ride could not start: ${error.message}`);
+  }
 }
 
 function stopRide(message) {
@@ -316,12 +336,13 @@ function rideFrame(time) {
 
 async function finishRide() {
   const [lat, lon] = ride.point;
+  const captured_at = new Date().toISOString();
   const pending = ride.pushing;
   stopRide();
   await pending;
   try {
-    await api("/api/device/mode", "PUT", { mode: "manual", lat, lon });
-    rideMessage("Ride complete. The device is parked at the end of the route.");
+    await api("/api/device/location", "POST", { lat, lon, accuracy_m: 0, captured_at, source: "simulated" });
+    rideMessage("Ride complete. Last simulated location expires after 15 seconds; recent impact history remains available.");
   } catch (error) {
     rideMessage(`Ride complete, but the final position was not saved: ${error.message}`, true);
   }
@@ -332,7 +353,9 @@ function pushRide(current) {
   current.pushing = (async () => {
     try {
       const [lat, lon] = current.point;
-      await api("/api/device/mode", "PUT", { mode: "manual", lat, lon });
+      await api("/api/device/location", "POST", {
+        lat, lon, accuracy_m: 0, captured_at: new Date().toISOString(), source: "simulated",
+      });
       if (ride !== current) return;
       warnNearby(current);
     } catch (error) {
@@ -344,6 +367,7 @@ function pushRide(current) {
       current.pushing = null;
     }
   })();
+  return current.pushing;
 }
 
 function warnNearby(current) {
@@ -435,7 +459,9 @@ $("select-map").addEventListener("click", () => {
   } else if (selectionMarker) { selectionMarker.remove(); selectionMarker = null; }
 });
 $("use-phone").addEventListener("click", () => stopRide("Ride stopped because the device switched to phone location.") || mutate("/api/device/mode", "PUT", { mode: "phone" }, "Shared device switched to phone location. A fresh phone fix is required to report."));
-$("collision").addEventListener("click", () => mutate("/api/hazards", "POST", { source: "mock" },
+$("collision").addEventListener("click", () => mutate("/api/hazards", "POST", {
+  source: "mock", detected_at: new Date().toISOString(),
+},
   (result) => `Incident added · Area ${result.area.id} now has ${result.area.incident_count} incidents (${result.area.status}).`));
 $("centre").addEventListener("click", () => {
   const position = snapshot?.device.position;

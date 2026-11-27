@@ -102,17 +102,22 @@ This is a limited bench check; mounting and road-vibration calibration remain.
    on map → Apply test location (or the existing manual location). Manual
    coordinates are simulated; the accelerometer and hotspot do not supply GPS.
    Alternatively use the phone's location with its page open; fixes expire
-   after 15 seconds and the API rejects stale/unavailable locations.
+   after 15 seconds for current-location operations. Timestamped impacts use
+   recent GPS history as described below.
 5. Make one distinct jolt. Serial should show `COLLISION`, then `CLOUD accepted`
    with the incident/area identifiers. The map polls every 2 seconds. Reports
    within 25 m of an existing area increase that area's count rather than
    necessarily creating a new marker. Do not press Mock collision for this test.
 
 Uploads use `POST /api/hazards` with
-`{"source":"ttgo","impact":0.85,"impact_unit":"g"}`.
+`{"source":"ttgo","impact":0.85,"impact_unit":"g","detected_at":"2026-11-27T21:00:00.123Z"}`.
 Here `impact` means the absolute acceleration-magnitude deviation from the
-measured baseline at the trigger sample. The server attaches its current shared
-location, acceptance timestamp, and area assignment. The reporter does not
+measured baseline at the trigger sample. The Reporter freezes a network-synchronized
+UTC timestamp at detection, before
+queueing or uploading. In phone mode, the server matches real or simulated fixes around that
+impact time; manual mode uses the selected test location. The server also stores
+its acceptance timestamp and assigns the area using the matched coordinates.
+The reporter does not
 change the map's location mode or send simulated coordinates on its own.
 
 HTTPS validates the server using ISRG Root X2, downloaded from Let's Encrypt;
@@ -124,10 +129,16 @@ Sensing continues while the separate network task handles DNS/TLS/HTTP. Wi-Fi
 reconnects automatically. Events detected without Wi-Fi/network time are skipped.
 A four-entry RAM queue decouples sensing from uploading; unsent events older than
 5 seconds are discarded. Events are not persisted or replayed after an outage.
-HTTP 409 means the map needs an active location. Failed or uncertain POSTs are
+HTTP 409 can mean missing GPS history, an expired event, or no selected manual
+location; the server reason is printed. Failed or uncertain POSTs are
 not retried because the server may already have counted them; inspect the map
-count before repeating a test. Location is attached at acceptance time, so keep
-the selected location steady during a bench test. This provides no exactly-once
+count before repeating a test. For phone positioning, the server keeps 60 seconds
+of fixes, accepts events up
+to 30 seconds old, and interpolates bracketing fixes within 5 seconds of impact
+or uses a nearest fix within 5 seconds. Missing history is rejected rather than
+using arrival-time coordinates. Keep phone sharing active on the same bike.
+Manual test locations should remain steady during the bench test. This provides
+no exactly-once
 delivery guarantee and requires hotspot internet access and functioning NTP/DNS.
 
 Cloud hardware check (2026-11-27): iPhone hotspot connection obtained
@@ -136,3 +147,22 @@ Eight impact uploads received HTTP 201. The live API count increased from
 15 to 23 incidents, with a new area (ID 14) containing 8 incidents, orange,
 at the existing manual test location. Existing areas/counts were preserved.
 The firmware continues reporting while USB serial monitoring is closed.
+
+
+Impact-time positioning upgrade: deploy the updated backend before uploading
+this firmware. The backend adds GPS history and two incident columns without
+changing existing rows. The backend automatically saves a pre-upgrade SQLite backup alongside an existing
+database before altering its schema. Existing
+firmware still works with arrival-time positioning; an old backend ignores the
+new timestamp, so upgrading firmware alone does not enable correction. No speed
+measurement or brake logic is involved. Five-second phone GPS sampling and GPS
+noise still limit precision, especially during turns. Reopen phone sharing or
+select a manual test location after server reload, as with previous deployments.
+
+
+For mock travel, draw/start a route on the webpage; it publishes timestamped
+`simulated` fixes every second. A fixed speed or scripts/mock_rider_speed.py can
+advance it. Speed alone does not create coordinates. Reporter impacts then match
+that route's historical position, while fixed manual test locations keep their
+static behavior. The Mock collision button also includes its click timestamp.
+The displayed location is labelled simulated, and incidents preserve that source.

@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS device (
     accuracy_m REAL,
     captured_at REAL,
     manual_lat REAL,
-    manual_lon REAL
+    manual_lon REAL,
+    phone_source TEXT NOT NULL DEFAULT 'phone'
 );
 INSERT OR IGNORE INTO device (id) VALUES (1);
 
@@ -26,7 +27,18 @@ CREATE TABLE IF NOT EXISTS incidents (
     source TEXT NOT NULL,
     created_at REAL NOT NULL,
     impact REAL,
-    impact_unit TEXT
+    impact_unit TEXT,
+    detected_at REAL,
+    location_method TEXT NOT NULL DEFAULT 'arrival'
+);
+
+-- Short-lived GPS history for placing delayed Reporter events at detection time.
+CREATE TABLE IF NOT EXISTS phone_fixes (
+    captured_at REAL PRIMARY KEY,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    accuracy_m REAL NOT NULL,
+    source TEXT NOT NULL DEFAULT 'phone'
 );
 
 -- Latest wheel speed from the rider device (reed switch). Separate table so existing databases gain it automatically.
