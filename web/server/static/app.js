@@ -532,7 +532,8 @@ const BIKE_SERVICE = "6f0c1e10-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const BIKE_SPEED = "6f0c1e11-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const BIKE_ZONE = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const ZONE_CODES = { orange: 1, red: 2 };
-let bike = null; // { device, zoneChar, connecting, relaying }
+let bike = null; // { device, speedChar, zoneChar, connecting, relaying, lastNotify, poll, polling }
+const speedListeners = new WeakSet(); // Reconnects can return the same characteristic object: listen once.
 
 function bikeMessage(message, warning = false) {
   $("bike-message").textContent = message;
@@ -551,14 +552,39 @@ async function connectBike(current) {
     const server = await current.device.gatt.connect();
     const service = await server.getPrimaryService(BIKE_SERVICE);
     const speedChar = await service.getCharacteristic(BIKE_SPEED);
+    current.speedChar = speedChar;
     current.zoneChar = await service.getCharacteristic(BIKE_ZONE);
-    // A property, not addEventListener: reconnects can return the same object, and must not add a second handler.
-    speedChar.oncharacteristicvaluechanged = (event) => relayBikeSpeed(current, event.target.value.getFloat32(0, true));
-    await speedChar.startNotifications();
+    if (!speedListeners.has(speedChar)) {
+      speedListeners.add(speedChar);
+      speedChar.addEventListener("characteristicvaluechanged", (event) => {
+        if (bike?.speedChar !== speedChar) return;
+        bike.lastNotify = performance.now();
+        relayBikeSpeed(bike, (event.target.value || speedChar.value).getFloat32(0, true));
+      });
+    }
+    // Some browsers (e.g. Bluefy on iPhone) may not deliver notifications; polling below covers that.
+    try { await speedChar.startNotifications(); } catch { /* Fall back to polling. */ }
+    clearInterval(current.poll);
+    current.poll = setInterval(() => pollBikeSpeed(current), 1000);
     if (bike === current) bikeMessage(`Connected to ${current.device.name || "bike"}. Waiting for the first speed reading…`);
   } finally {
     current.connecting = false;
     renderBike();
+  }
+}
+
+/* Reads the speed directly when no notification arrived in the last 1.5 s. */
+async function pollBikeSpeed(current) {
+  if (bike !== current || current.connecting || current.relaying || current.polling) return;
+  if (!current.device.gatt.connected || performance.now() - (current.lastNotify || 0) < 1500) return;
+  current.polling = true;
+  try {
+    const value = await current.speedChar.readValue();
+    relayBikeSpeed(current, value.getFloat32(0, true));
+  } catch (error) {
+    if (bike === current) bikeMessage(`Could not read bike speed: ${error.message}`, true);
+  } finally {
+    current.polling = false;
   }
 }
 
@@ -572,7 +598,8 @@ async function relayBikeSpeed(current, speed) {
     const zone = reply.zone?.status;
     const code = Uint8Array.of(ZONE_CODES[zone] ?? 0);
     await (current.zoneChar.writeValueWithoutResponse ? current.zoneChar.writeValueWithoutResponse(code) : current.zoneChar.writeValue(code));
-    bikeMessage(`Bike connected · ${speed.toFixed(1)} km/h · ${zone ? `inside ${zone} zone` : "no brake zone"}`, !!zone);
+    const mode = performance.now() - (current.lastNotify || 0) < 1500 ? "" : " (polling)";
+    bikeMessage(`Bike connected${mode} · ${speed.toFixed(1)} km/h · ${zone ? `inside ${zone} zone` : "no brake zone"}`, !!zone);
   } catch (error) {
     if (bike === current) bikeMessage(`Relay failed: ${error.message} The bike releases its brake if this continues for 5 s.`, true);
   } finally {
@@ -589,6 +616,7 @@ async function onBikeDisconnected(current) {
     try { await connectBike(current); return; } catch { /* Try again. */ }
   }
   if (bike !== current) return;
+  clearInterval(current.poll);
   bike = null;
   renderBike();
   bikeMessage("Bike link lost. Make sure the bike is powered and nearby, then press Connect bike.", true);
@@ -596,7 +624,8 @@ async function onBikeDisconnected(current) {
 
 function disconnectBike(message) {
   if (!bike) return;
-  const { device } = bike;
+  const { device, poll } = bike;
+  clearInterval(poll);
   bike = null;
   if (device.gatt.connected) device.gatt.disconnect();
   renderBike();
@@ -616,7 +645,7 @@ $("bike-connect").addEventListener("click", async () => {
     bikeMessage(error.name === "NotFoundError" ? "No bike selected." : `Bluetooth unavailable: ${error.message}`, error.name !== "NotFoundError");
     return;
   }
-  const current = { device, zoneChar: null, connecting: false, relaying: false };
+  const current = { device, speedChar: null, zoneChar: null, connecting: false, relaying: false, lastNotify: 0, poll: null, polling: false };
   bike = current;
   device.addEventListener("gattserverdisconnected", () => onBikeDisconnected(current));
   try {
