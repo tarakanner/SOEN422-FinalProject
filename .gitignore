@@ -11,3 +11,7 @@ firmware/rider-nano/secrets.h
 # Reporter Arduino libraries and build output
 /.arduino/
 firmware/collision-detection/secrets.h
+
+# Local editor setup (VS Code IntelliSense for the Arduino sketches)
+/.vscode/
+/scripts/intellisense.py

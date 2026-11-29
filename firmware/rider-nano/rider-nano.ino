@@ -17,9 +17,23 @@ const int MAX_BRAKE_ANGLE = 66;             // Fully braked position.
 const unsigned long BRAKE_MOVE_MS = 1000;   // Time to reach full brake (eases in, like slowing down).
 const unsigned long RELEASE_MOVE_MS = 300;  // Time to release.
 
+// ---- Buzzer (+ leg to BUZZER_PIN, - leg to GND). Beeps while the brake is on.
+// Driven with a square wave, so it works with passive piezos and active buzzers alike.
+const int BUZZER_PIN = 13;
+const int BUZZER_HZ = 2000;                 // Pitch (passive piezo); most are loudest near 2-4 kHz.
+const unsigned long BEEP_ON_MS = 150;       // Beep pattern while braking.
+const unsigned long BEEP_OFF_MS = 150;
+
 // ---- When to brake
 const float BRAKE_SPEED_KMH = 10;           // Brake when faster than this inside an orange/red zone.
 const unsigned long ZONE_STALE_MS = 5000;   // Forget the zone if the server hasn't confirmed it lately.
+
+// ---- Override button (push button between OVERRIDE_PIN and GND)
+// Holding it down releases the brake and ignores zones, for when the zone data is wrong or out of
+// date. Letting go returns to normal zone braking.
+const int OVERRIDE_PIN = 12;
+const int OVERRIDE_PRESSED_LEVEL = HIGH;    // Pin level while the button is held (flipped for this button's wiring).
+const unsigned long BUTTON_DEBOUNCE_MS = 50;
 
 // ---- Wheel speed (reed switch between REED_PIN and GND; a magnet on the wheel closes it once per turn)
 const int REED_PIN = 21;
@@ -161,6 +175,26 @@ Zone currentZone() {
   return zoneUpdatedMs != 0 && millis() - zoneUpdatedMs < ZONE_STALE_MS ? reportedZone : ZONE_NONE;
 }
 
+// ================================================================ Override button
+bool overrideHeld = false;  // Debounced button state: true while held down.
+
+bool overrideActive() { return overrideHeld; }
+
+// Polled from loop(). Follows the button once it has been steady for BUTTON_DEBOUNCE_MS.
+void checkOverrideButton() {
+  static bool lastRead = HIGH;
+  static unsigned long changedMs = 0;
+  bool reading = digitalRead(OVERRIDE_PIN);
+  if (reading != lastRead) {
+    lastRead = reading;
+    changedMs = millis();
+  }
+  bool held = reading == OVERRIDE_PRESSED_LEVEL;
+  if (millis() - changedMs < BUTTON_DEBOUNCE_MS || held == overrideHeld) return;
+  overrideHeld = held;
+  Serial.println(held ? "Override held: brake released, zones ignored" : "Override released: zone braking active again");
+}
+
 // ================================================================ Brake servo
 // Moves the servo from its current angle to a target over a duration, using an ease-out curve:
 // it moves quickly at first, then slows down as it approaches the target, like a vehicle braking
@@ -201,13 +235,34 @@ void updateBrakeServo() {
   brakeServo.writeMicroseconds(SERVO_MIN_US + (int)round(currentAngle * (SERVO_MAX_US - SERVO_MIN_US) / 180.0));
 }
 
-// Brakes only inside an orange or red zone while faster than BRAKE_SPEED_KMH; releases otherwise.
+// Brakes only inside an orange or red zone while faster than BRAKE_SPEED_KMH; releases otherwise,
+// and always releases while the override button is held.
 // Uses the acceleration-limited speed, so switch-bounce spikes can't trigger it.
 void runZoneBrake() {
-  bool shouldBrake = currentZone() != ZONE_NONE && limitedSpeedKmh > BRAKE_SPEED_KMH;
+  bool shouldBrake = !overrideActive() && currentZone() != ZONE_NONE && limitedSpeedKmh > BRAKE_SPEED_KMH;
   if (shouldBrake == braking) return;
   braking = shouldBrake;
   startBrakeMove(braking ? MAX_BRAKE_ANGLE : RELEASED_ANGLE, braking ? BRAKE_MOVE_MS : RELEASE_MOVE_MS);
+}
+
+// ================================================================ Buzzer
+// Uses ESP32Servo's PWM helper so the buzzer gets its own timer and doesn't disturb the servo's 50 Hz signal.
+ESP32PWM buzzer;
+bool buzzerOn = false;
+
+void setBuzzer(bool on) {
+  if (on == buzzerOn) return;
+  buzzerOn = on;
+  buzzer.write(on ? 512 : 0);  // 50% duty (10-bit) = tone, 0 = silent.
+}
+
+// Beeps on/off while braking; silent otherwise.
+void updateBuzzer() {
+  static unsigned long patternStartMs = 0;
+  static bool wasBraking = false;
+  if (braking && !wasBraking) patternStartMs = millis();  // Start each braking with a beep.
+  wasBraking = braking;
+  setBuzzer(braking && (millis() - patternStartMs) % (BEEP_ON_MS + BEEP_OFF_MS) < BEEP_ON_MS);
 }
 
 // ================================================================ Serial status
@@ -225,8 +280,11 @@ void printStatus() {
   else snprintf(link, sizeof link, "BLE: zone %lus ago (%lu writes)", (millis() - zoneUpdatedMs) / 1000, zoneWrites);
   // Sensor pin: HIGH = magnet away (open), LOW = magnet near (closed). Stuck on one value while
   // the wheel turns means the sensor is not switching (power, wiring or magnet distance).
+  char brake[24];
+  if (overrideActive()) snprintf(brake, sizeof brake, "OVERRIDE (held)");
+  else snprintf(brake, sizeof brake, braking ? "ON" : "off");
   Serial.printf("Speed %5.1f km/h | wheel turns %lu | sensor %s | zone %s | brake %s | %s\n", limitedSpeedKmh,
-                turns, digitalRead(REED_PIN) ? "HIGH" : "LOW", ZONE_NAMES[currentZone()], braking ? "ON" : "off", link);
+                turns, digitalRead(REED_PIN) ? "HIGH" : "LOW", ZONE_NAMES[currentZone()], brake, link);
 }
 
 // ================================================================ Arduino entry points
@@ -234,20 +292,26 @@ void setup() {
   Serial.begin(115200);
   brakeServo.attach(SERVO_PIN, SERVO_MIN_US, SERVO_MAX_US);
   brakeServo.write(RELEASED_ANGLE);
+  buzzer.attachPin(BUZZER_PIN, BUZZER_HZ, 10);  // After the servo, so each gets its own timer.
+  buzzer.write(0);
 
   pinMode(REED_PIN, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(REED_PIN), onWheelPulse, FALLING);
+  pinMode(OVERRIDE_PIN, INPUT_PULLUP);
 
   Serial.printf("\nReed switch on GPIO %d, wheel circumference %.2f m\n", REED_PIN, WHEEL_CIRCUMFERENCE_M);
   Serial.printf("Brakes in orange/red zones above %.0f km/h\n", BRAKE_SPEED_KMH);
+  Serial.printf("Override button on GPIO %d: hold to release the brake\n", OVERRIDE_PIN);
   setupBluetooth();
   Serial.printf("Bluetooth: advertising as \"%s\". Open the Roadwatch page and press Connect bike.\n", BLE_NAME);
 }
 
 void loop() {
   updateSpeedFilter();
+  checkOverrideButton();
   runZoneBrake();
   updateBrakeServo();
+  updateBuzzer();
   notifySpeed();
   printStatus();
   delay(5);
