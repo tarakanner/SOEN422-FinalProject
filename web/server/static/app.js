@@ -1,6 +1,7 @@
 /* One shared demo device. The server owns location selection, grouping and counts. */
 "use strict";
 const $ = (id) => document.getElementById(id);
+const areaRadiusM = Number($("map-radius").dataset.radiusM);
 const colours = { yellow: "#b58b00", red: "#c7433b" };
 let snapshot = null;
 let snapshotAt = 0;
@@ -116,7 +117,7 @@ function renderStatus() {
     : device.phone
       ? device.phone.source === "simulated"
         ? `Simulated route position · last update ${Math.floor(device.age)} s ago. Keep the ride running to update it.`
-        : `Last fix ${Math.floor(device.age)} s ago · accuracy ±${Math.round(accuracy)} m.${accuracy > 25 ? " Accuracy exceeds our 25 m area radius." : ""}${device.status === "stale" ? " New incidents blocked." : ""}`
+        : `Last fix ${Math.floor(device.age)} s ago · accuracy ±${Math.round(accuracy)} m.${accuracy > areaRadiusM ? ` Accuracy exceeds the ${areaRadiusM} m zone radius.` : ""}${device.status === "stale" ? " New incidents blocked." : ""}`
       : "Use your phone to share location, or choose a manual test position.";
   $("coordinates").textContent = device.position
     ? `${device.position.lat.toFixed(6)} / ${device.position.lon.toFixed(6)}` : "— / —";
@@ -171,7 +172,7 @@ function renderMap() {
       areaLayers.set(area.id, layer);
     }
     layer.setStyle({ color: colour, fillColor: colour });
-    const content = `<strong>Area ${area.id} · ${area.status}</strong><br>${area.incident_count} incidents in the last 7 days · fixed 25 m radius`;
+    const content = `<strong>Area ${area.id} · ${area.status}</strong><br>${area.incident_count} incidents in the last 7 days · fixed ${area.radius_m} m radius`;
     if (layer.getPopup()) layer.setPopupContent(content);
     else layer.bindPopup(content);
   }

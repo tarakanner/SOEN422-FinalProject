@@ -58,7 +58,7 @@ board continues detecting and uploading.
 1. Open **Location settings**, then choose **Pick test location on map**, tap a point, then **Apply test location**.
    Alternatively, enter latitude/longitude (for example `45.4973`, `-73.5789`).
 2. Press **Mock collision**. Each accepted press adds one incident to the nearest
-   active area within 25 m, or starts a new area. Centres stay fixed. Yellow marks
+   active area within 10 m, or starts a new area. Centres stay fixed. Yellow marks
    1–2 reports in the last seven days and red marks 3 or more. After seven days
    without a report, a zone that was red at its last report stays visible in
    yellow for one more week. Other zones disappear after the first week.
@@ -83,7 +83,7 @@ site above. This repository does not install certificates or create a tunnel.
 
 Fixes expire 15 seconds after capture. Stale position remains visible, but
 untimestamped phone-mode incidents are rejected. Timestamped TTGO impacts can
-use recent GPS history as described below. Accuracy worse than 25 m is shown as a warning,
+use recent GPS history as described below. Accuracy worse than 10 m is shown as a warning,
 not blocked. Manual test mode overrides phone updates globally and does not expire.
 Denied permission, unavailable GPS, and network failures are shown in the UI.
 Background/locked-screen tracking is not guaranteed. Maps/Leaflet/fonts use internet
@@ -112,7 +112,7 @@ The speed script alone sends speed, without coordinates. A running browser route
 is required for mock travel. Route movement does not create incidents by itself.
 Changing between phone GPS and simulated travel clears the previous source's
 history, so the two journeys are never interpolated together. Area circles keep
-fixed centres and a 25 m radius; they do not mark every individual impact point.
+fixed centres and a 10 m radius; they do not mark every individual impact point.
 
 ## Rider bike link (Bluetooth)
 

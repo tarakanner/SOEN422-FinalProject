@@ -12,7 +12,7 @@ from pathlib import Path
 from flask import Flask, current_app, g, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
-AREA_RADIUS_M = 25
+AREA_RADIUS_M = 10
 STALE_SECONDS = 15
 RIDER_STALE_SECONDS = 5
 MAX_SPEED_KMH = 100
@@ -285,7 +285,7 @@ def create_app(test_config=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html", area_radius_m=AREA_RADIUS_M)
 
     @app.get("/api/state")
     def state():

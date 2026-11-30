@@ -77,12 +77,12 @@ class DemoTests(unittest.TestCase):
         area, = self.state()["areas"]
         self.assertEqual((area["incident_count"], area["status"]), (1, "yellow"))
 
-    def test_25_m_inclusive_boundary_and_fixed_centres(self):
+    def test_10_m_inclusive_boundary_and_fixed_centres(self):
         self.manual()
         first = self.report()
-        self.manual(25)
+        self.manual(10)
         self.assertEqual(self.report()["id"], first["id"])
-        self.manual(25.01)
+        self.manual(10.01)
         second = self.report()
         self.assertNotEqual(second["id"], first["id"])
         self.assertEqual(self.state()["areas"][0]["lon"], 0)
@@ -90,11 +90,11 @@ class DemoTests(unittest.TestCase):
     def test_nearest_area_and_oldest_tie(self):
         self.manual()
         first = self.report()
-        self.manual(40)
+        self.manual(16)
         second = self.report()
-        self.manual(22)
+        self.manual(9)
         self.assertEqual(self.report()["id"], second["id"])
-        self.manual(20)
+        self.manual(8)
         self.assertEqual(self.report()["id"], first["id"])
         self.assertEqual(self.state()["totals"]["incidents"], 4)
 
@@ -182,15 +182,15 @@ class DemoTests(unittest.TestCase):
     def test_nearby_distance_is_to_area_boundary(self):
         self.manual()
         self.report()
-        self.manual(40)
+        self.manual(16)
         self.report()
-        self.manual(10)
+        self.manual(5)
         areas = self.client.get("/api/hazards?radius=0").json["areas"]
         self.assertEqual(len(areas), 1)
         self.assertEqual(areas[0]["distance_m"], 0)
-        areas = self.client.get("/api/hazards?lat=0&lon=0&radius=15.01").json["areas"]
+        areas = self.client.get("/api/hazards?lat=0&lon=0&radius=6.01").json["areas"]
         self.assertEqual(len(areas), 2)
-        self.assertAlmostEqual(areas[1]["distance_m"], 15)
+        self.assertAlmostEqual(areas[1]["distance_m"], 6)
 
     def test_invalid_inputs_do_not_create_incidents(self):
         self.manual()
@@ -244,8 +244,8 @@ class DemoTests(unittest.TestCase):
         self.assertIsNone(zone())  # Fewer than three recent reports do not trigger braking.
         self.report()
         self.assertEqual(zone(), {"area_id": 1, "status": "red"})
-        self.assertEqual(zone(25)["status"], "red")  # Inclusive 25 m boundary.
-        self.assertIsNone(zone(25.01))
+        self.assertEqual(zone(10)["status"], "red")  # Inclusive 10 m boundary.
+        self.assertIsNone(zone(10.01))
         self.client.put("/api/device/mode", json={"mode": "phone"})
         self.assertIsNone(self.client.post("/api/rider/speed", json={"speed_kmh": 12}).json["zone"])
 
