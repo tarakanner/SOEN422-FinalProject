@@ -578,14 +578,21 @@ async function connectBike(current) {
     // Some browsers (e.g. Bluefy on iPhone) may not deliver notifications; polling below covers that.
     try { await speedChar.startNotifications(); } catch { /* Fall back to polling. */ }
     // Older bike firmware has no impact characteristic; speed and braking still work without it.
-    current.impactChar = await service.getCharacteristic(BIKE_IMPACT).catch(() => null);
+    // A phone can also remember the bike's old characteristic list: toggling Bluetooth off/on clears that.
+    try {
+      current.impactChar = await service.getCharacteristic(BIKE_IMPACT);
+      current.impactLink = "impacts on";
+    } catch (error) {
+      current.impactChar = null;
+      current.impactLink = `impacts unavailable (${error.name}): update the bike firmware, or turn phone Bluetooth off and on`;
+    }
     if (current.impactChar) {
       const impactChar = current.impactChar;
       listenOnce(impactChar, (value) => { if (bike?.impactChar === impactChar) relayImpact(bike, value); });
-      try { await impactChar.startNotifications(); } catch { /* Polling reads it too. */ }
+      try { await impactChar.startNotifications(); } catch { current.impactLink = "impacts on (polled)"; }
     }
     clearInterval(current.poll);
-    current.poll = setInterval(() => pollBikeSpeed(current), 1000);
+    current.poll = setInterval(() => { pollBikeSpeed(current); pollBikeImpact(current); }, 1000);
     if (bike === current) bikeMessage(`Connected to ${current.device.name || "bike"}. Waiting for the first speed reading…`);
   } finally {
     current.connecting = false;
@@ -601,11 +608,26 @@ async function pollBikeSpeed(current) {
   try {
     const value = await gattOp(current, () => current.speedChar.readValue());
     relayBikeSpeed(current, value.getFloat32(0, true));
-    if (current.impactChar) relayImpact(current, await gattOp(current, () => current.impactChar.readValue()));
   } catch (error) {
     if (bike === current) bikeMessage(`Could not read bike speed: ${error.message}`, true);
   } finally {
     current.polling = false;
+  }
+}
+
+/* Checks for a waiting impact every 2 s even when notifications work, so a missed notification
+   can't strand an impact on the bike (the bike holds it for 20 s). */
+async function pollBikeImpact(current) {
+  if (bike !== current || !current.impactChar || current.connecting || current.impactBusy || current.impactPolling) return;
+  if (!current.device.gatt.connected || performance.now() - current.lastImpactPoll < 2000) return;
+  current.impactPolling = true;
+  current.lastImpactPoll = performance.now();
+  try {
+    relayImpact(current, await gattOp(current, () => current.impactChar.readValue()));
+  } catch (error) {
+    current.impactLink = `impact read failed: ${error.message}`;
+  } finally {
+    current.impactPolling = false;
   }
 }
 
@@ -621,7 +643,8 @@ async function relayBikeSpeed(current, speed) {
     await gattOp(current, () => (current.zoneChar.writeValueWithoutResponse
       ? current.zoneChar.writeValueWithoutResponse(code) : current.zoneChar.writeValue(code)));
     const mode = performance.now() - (current.lastNotify || 0) < 1500 ? "" : " (polling)";
-    bikeMessage(`Bike connected${mode} · ${speed.toFixed(1)} km/h · ${zone ? `inside ${zone} zone` : "no brake zone"}`, !!zone);
+    bikeMessage(`Bike connected${mode} · ${speed.toFixed(1)} km/h · ${zone ? `inside ${zone} zone` : "no brake zone"} · ${current.impactLink}`,
+      !!zone || !current.impactChar);
   } catch (error) {
     if (bike === current) bikeMessage(`Relay failed: ${error.message} The bike releases its brake if this continues for 5 s.`, true);
   } finally {
@@ -698,7 +721,8 @@ $("bike-connect").addEventListener("click", async () => {
     return;
   }
   const current = {
-    device, speedChar: null, zoneChar: null, impactChar: null, gattChain: Promise.resolve(),
+    device, speedChar: null, zoneChar: null, impactChar: null, impactLink: "impacts not checked yet", gattChain: Promise.resolve(),
+    impactPolling: false, lastImpactPoll: 0,
     connecting: false, relaying: false, polling: false, impactBusy: false, lastNotify: 0, poll: null,
     postedImpacts: new Set(), // Impact ids already posted, kept across reconnects to this bike.
   };
