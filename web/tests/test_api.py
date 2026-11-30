@@ -42,13 +42,13 @@ class DemoTests(unittest.TestCase):
         for count in range(1, 11):
             area = self.report("ttgo" if count % 2 else "mock", lat=80, lon=90, incident_count=100)
             self.assertEqual(area["incident_count"], count)
-            self.assertEqual(area["status"], "yellow" if count < 6 else "red")
+            self.assertEqual(area["status"], "yellow" if count < 3 else "red")
             self.assertEqual((area["lat"], area["lon"]), (0, 0))
         self.assertEqual(self.state()["totals"], {"areas": 1, "incidents": 10, "yellow": 0, "red": 1})
 
     def test_inactive_zones_age_without_new_reports(self):
         self.manual()
-        for _ in range(6):
+        for _ in range(3):
             red = self.report()
         self.manual(100)
         yellow = self.report()
@@ -69,7 +69,7 @@ class DemoTests(unittest.TestCase):
 
     def test_reports_outside_the_rolling_week_stop_counting(self):
         self.manual()
-        for _ in range(5):
+        for _ in range(2):
             self.report()
         self.clock += 1
         self.assertEqual(self.report()["status"], "red")
@@ -230,7 +230,7 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(self.state()["rider"]["speed_kmh"], 18.5)
         self.assertEqual(self.state()["totals"]["incidents"], 0)
 
-    def test_speed_reply_reports_yellow_and_red_brake_zones(self):
+    def test_speed_reply_reports_only_red_brake_zones(self):
         def zone(east_m=0):
             self.manual(east_m)
             response = self.client.post("/api/rider/speed", json={"speed_kmh": 12})
@@ -243,14 +243,9 @@ class DemoTests(unittest.TestCase):
             self.report()
         self.assertIsNone(zone())  # Fewer than three recent reports do not trigger braking.
         self.report()
-        self.assertEqual(zone(), {"area_id": 1, "status": "yellow"})
-        self.assertEqual(zone(25)["status"], "yellow")  # Inclusive 25 m boundary.
+        self.assertEqual(zone(), {"area_id": 1, "status": "red"})
+        self.assertEqual(zone(25)["status"], "red")  # Inclusive 25 m boundary.
         self.assertIsNone(zone(25.01))
-        self.manual(20)
-        for _ in range(10):
-            self.report()  # Joins area 1 (now red).
-        self.assertEqual(zone(10), {"area_id": 1, "status": "red"})
-        self.assertIsNone(zone(30))
         self.client.put("/api/device/mode", json={"mode": "phone"})
         self.assertIsNone(self.client.post("/api/rider/speed", json={"speed_kmh": 12}).json["zone"])
 

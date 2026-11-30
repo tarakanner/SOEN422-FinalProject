@@ -21,8 +21,7 @@ GPS_HISTORY_SECONDS = 60
 MAX_REPORT_AGE_SECONDS = 30
 MAX_FIX_OFFSET_SECONDS = 5
 ZONE_WEEK_SECONDS = 7 * 24 * 60 * 60
-RED_ZONE_MIN_INCIDENTS = 6
-BRAKE_MIN_RECENT_INCIDENTS = 3
+RED_ZONE_MIN_INCIDENTS = 3
 
 
 def distance_m(lat1, lon1, lat2, lon2):
@@ -117,11 +116,8 @@ def rider_state(row, timestamp):
             "stale_after_seconds": RIDER_STALE_SECONDS}
 
 
-BRAKE_ZONE_STATUSES = ("red", "yellow")
-
-
 def brake_zone(connection, timestamp):
-    """The highest-severity eligible brake zone containing the shared device position."""
+    """The nearest red zone containing the shared device position."""
     device = device_state(connection.execute("SELECT * FROM device WHERE id=1").fetchone(), timestamp)
     if not device["can_report"]:
         return None
@@ -129,11 +125,11 @@ def brake_zone(connection, timestamp):
     zones = []
     for area in active_areas(connection, timestamp):
         distance = distance_m(position["lat"], position["lon"], area["lat"], area["lon"])
-        if area["incident_count"] >= BRAKE_MIN_RECENT_INCIDENTS and distance <= AREA_RADIUS_M + 1e-7:
-            zones.append((BRAKE_ZONE_STATUSES.index(area["status"]), distance, area))
+        if area["status"] == "red" and distance <= AREA_RADIUS_M + 1e-7:
+            zones.append((distance, area))
     if not zones:
         return None
-    area = min(zones, key=lambda zone: zone[:2])[2]
+    area = min(zones, key=lambda zone: zone[0])[1]
     return {"area_id": area["id"], "status": area["status"]}
 
 
