@@ -1,5 +1,5 @@
 // Rider node: measures wheel speed with a reed switch and brakes (servo) when the rider is too fast
-// inside an orange/red zone. No Wi-Fi: the rider's phone connects over Bluetooth Low Energy (BLE)
+// inside an yellow/red zone. No Wi-Fi: the rider's phone connects over Bluetooth Low Energy (BLE)
 // from the Roadwatch web page, which relays the speed to the server and writes back the zone.
 //
 //   board --(speed notify)--> phone browser --(POST /api/rider/speed)--> server
@@ -32,7 +32,7 @@ const unsigned long BEEP_ON_MS = 150;       // Beep pattern while braking.
 const unsigned long BEEP_OFF_MS = 150;
 
 // ---- When to brake
-const float BRAKE_SPEED_KMH = 10;           // Brake when faster than this inside an orange/red zone.
+const float BRAKE_SPEED_KMH = 10;           // Brake when faster than this inside an yellow/red zone.
 const unsigned long ZONE_STALE_MS = 5000;   // Forget the zone if the server hasn't confirmed it lately.
 
 // ---- Override button (push button between OVERRIDE_PIN and GND)
@@ -57,7 +57,7 @@ const unsigned long SPEED_FILTER_MS = 100;   // How often the limited speed is u
 const char *BLE_NAME = "Roadwatch Rider";
 const char *SERVICE_UUID = "6f0c1e10-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const char *SPEED_UUID = "6f0c1e11-7d2a-4b8e-9c55-2a4e0f7b9d01";  // Read/notify: float32 km/h, little-endian
-const char *ZONE_UUID = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";   // Write: 1 byte, 0 none / 1 orange / 2 red
+const char *ZONE_UUID = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";   // Write: 1 byte, 0 none / 1 yellow / 2 red
 // Read/notify: oldest pending impact as id(u16) deviation_mg(u16) age_ms(u32), or empty if none.
 // Write: the id (u16) once the phone has posted it, which removes it.
 const char *IMPACT_UUID = "6f0c1e13-7d2a-4b8e-9c55-2a4e0f7b9d01";
@@ -91,8 +91,8 @@ portMUX_TYPE pulseMux = portMUX_INITIALIZER_UNLOCKED;
 // Written by loop(), read for the Bluetooth notification.
 volatile float limitedSpeedKmh = 0;
 
-enum Zone { ZONE_NONE, ZONE_ORANGE, ZONE_RED };
-const char *ZONE_NAMES[] = {"none", "ORANGE", "RED"};
+enum Zone { ZONE_NONE, ZONE_YELLOW, ZONE_RED };
+const char *ZONE_NAMES[] = {"none", "YELLOW", "RED"};
 
 // ================================================================ Wheel speed
 // Runs on every magnet pass. Stores the time between the last two passes.
@@ -391,7 +391,7 @@ void updateBrakeServo() {
   brakeServo.writeMicroseconds(SERVO_MIN_US + (int)round(currentAngle * (SERVO_MAX_US - SERVO_MIN_US) / 180.0));
 }
 
-// Brakes only inside an orange or red zone while faster than BRAKE_SPEED_KMH; releases otherwise,
+// Brakes only inside an yellow or red zone while faster than BRAKE_SPEED_KMH; releases otherwise,
 // and always releases while the override button is held.
 // Uses the acceleration-limited speed, so switch-bounce spikes can't trigger it.
 void runZoneBrake() {
@@ -459,7 +459,7 @@ void setup() {
   pinMode(OVERRIDE_PIN, INPUT_PULLUP);
 
   Serial.printf("\nReed switch on GPIO %d, wheel circumference %.2f m\n", REED_PIN, WHEEL_CIRCUMFERENCE_M);
-  Serial.printf("Brakes in orange/red zones above %.0f km/h\n", BRAKE_SPEED_KMH);
+  Serial.printf("Brakes in yellow/red zones above %.0f km/h\n", BRAKE_SPEED_KMH);
   Serial.printf("Override button on GPIO %d: hold to release the brake\n", OVERRIDE_PIN);
   setupBluetooth();
   setupLora();

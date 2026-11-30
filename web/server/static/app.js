@@ -1,7 +1,7 @@
 /* One shared demo device. The server owns location selection, grouping and counts. */
 "use strict";
 const $ = (id) => document.getElementById(id);
-const colours = { yellow: "#b58b00", orange: "#d56822", red: "#c7433b" };
+const colours = { yellow: "#b58b00", red: "#c7433b" };
 let snapshot = null;
 let snapshotAt = 0;
 let connected = false;
@@ -171,7 +171,7 @@ function renderMap() {
       areaLayers.set(area.id, layer);
     }
     layer.setStyle({ color: colour, fillColor: colour });
-    const content = `<strong>Area ${area.id} · ${area.status}</strong><br>${area.incident_count} incidents · fixed 25 m radius`;
+    const content = `<strong>Area ${area.id} · ${area.status}</strong><br>${area.incident_count} incidents in the last 7 days · fixed 25 m radius`;
     if (layer.getPopup()) layer.setPopupContent(content);
     else layer.bindPopup(content);
   }
@@ -534,7 +534,7 @@ const BIKE_SERVICE = "6f0c1e10-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const BIKE_SPEED = "6f0c1e11-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const BIKE_ZONE = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const BIKE_IMPACT = "6f0c1e13-7d2a-4b8e-9c55-2a4e0f7b9d01";
-const ZONE_CODES = { orange: 1, red: 2 };
+const ZONE_CODES = { yellow: 1, red: 2 };
 let bike = null; // See the object built in the Connect bike handler.
 const bikeListeners = new WeakSet(); // Reconnects can return the same characteristic object: listen once.
 

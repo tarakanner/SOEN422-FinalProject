@@ -143,7 +143,9 @@ void loop() {
       if (!hasCollision || now - lastCollision >= COOLDOWN_MS) {
         hasCollision = true;
         lastCollision = now;
-        Serial.printf("COLLISION t=%lums magnitude=%.3fg deviation=%.3fg\n",
+        Serial.printf("\n========== COLLISION DETECTED ==========\n"
+                      "COLLISION t=%lums magnitude=%.3fg deviation=%.3fg\n"
+                      "========================================\n\n",
                       (unsigned long)now, magnitude, deviation);
         queueImpact(deviation, now);
       }

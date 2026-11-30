@@ -58,9 +58,11 @@ board continues detecting and uploading.
 1. Open **Location settings**, then choose **Pick test location on map**, tap a point, then **Apply test location**.
    Alternatively, enter latitude/longitude (for example `45.4973`, `-73.5789`).
 2. Press **Mock collision**. Each accepted press adds one incident to the nearest
-   area within 25 m, or starts a new area. Centres stay fixed. Yellow = 1–2,
-   orange = 3–9, red = 10+ incidents. Overlap counts once; distance ties use the
-   oldest area, then its ID.
+   active area within 25 m, or starts a new area. Centres stay fixed. Yellow marks
+   1–5 reports in the last seven days and red marks 6 or more. After seven days
+   without a report, a zone that was red at its last report stays visible in
+   yellow for one more week. Other zones disappear after the first week.
+   Overlap counts once. Distance ties use the oldest area, then its ID.
 3. Open the same server on another screen. Both read the same device position,
    areas, and counts every 2 seconds. The initial map view is Montreal; it is not
    an assumed device location.
@@ -117,7 +119,9 @@ fixed centres and a 25 m radius; they do not mark every individual impact point.
 The rider board (`firmware/rider-nano`) has no Wi-Fi. It advertises over Bluetooth Low Energy as
 **Roadwatch Rider**. On the rider's phone, open the site and press **Connect bike**. The page then
 receives the wheel speed once a second and posts it to `/api/rider/speed`. It also writes the zone
-from the reply (none/orange/red) back to the board, which brakes above 10 km/h in orange/red zones.
+from the reply (none/yellow/red) back to the board. The server sends a brake zone
+only when it has at least three reports in the last seven days. The board brakes
+above 10 km/h when it receives a brake zone.
 If the page closes or the server is unreachable, the board forgets the zone after 5 s and releases
 the brake. Web Bluetooth needs Chrome or Edge on Android or desktop over HTTPS. iPhone Safari does
 not support it (the Bluefy browser does). The firmware needs the `NimBLE-Arduino` 2.x and `LoRa`

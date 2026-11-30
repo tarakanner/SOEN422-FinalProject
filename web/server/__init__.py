@@ -20,6 +20,9 @@ EARTH_RADIUS_M = 6_371_000
 GPS_HISTORY_SECONDS = 60
 MAX_REPORT_AGE_SECONDS = 30
 MAX_FIX_OFFSET_SECONDS = 5
+ZONE_WEEK_SECONDS = 7 * 24 * 60 * 60
+RED_ZONE_MIN_INCIDENTS = 6
+BRAKE_MIN_RECENT_INCIDENTS = 3
 
 
 def distance_m(lat1, lon1, lat2, lon2):
@@ -114,20 +117,19 @@ def rider_state(row, timestamp):
             "stale_after_seconds": RIDER_STALE_SECONDS}
 
 
-BRAKE_ZONE_STATUSES = ("red", "orange")
+BRAKE_ZONE_STATUSES = ("red", "yellow")
 
 
 def brake_zone(connection, timestamp):
-    """The worst orange/red area containing the shared device position, or None (also when no position)."""
+    """The highest-severity eligible brake zone containing the shared device position."""
     device = device_state(connection.execute("SELECT * FROM device WHERE id=1").fetchone(), timestamp)
     if not device["can_report"]:
         return None
     position = device["position"]
     zones = []
-    for row in connection.execute("SELECT * FROM areas ORDER BY id"):
-        area = area_data(row)
-        distance = distance_m(position["lat"], position["lon"], row["lat"], row["lon"])
-        if area["status"] in BRAKE_ZONE_STATUSES and distance <= AREA_RADIUS_M + 1e-7:
+    for area in active_areas(connection, timestamp):
+        distance = distance_m(position["lat"], position["lon"], area["lat"], area["lon"])
+        if area["incident_count"] >= BRAKE_MIN_RECENT_INCIDENTS and distance <= AREA_RADIUS_M + 1e-7:
             zones.append((BRAKE_ZONE_STATUSES.index(area["status"]), distance, area))
     if not zones:
         return None
@@ -177,12 +179,40 @@ def report_position(connection, received_at, detected_at):
             "accuracy_m": fix["accuracy_m"]}
 
 
-def area_data(row):
-    count = row["incident_count"]
-    return {"id": row["id"], "lat": row["lat"], "lon": row["lon"],
-            "radius_m": AREA_RADIUS_M, "incident_count": count,
-            "status": "red" if count >= 10 else "orange" if count >= 3 else "yellow",
-            "created_at": iso(row["created_at"])}
+def active_areas(connection, timestamp):
+    """Use rolling counts and keep areas red at their last report visible for one extra week."""
+    cutoff = timestamp - ZONE_WEEK_SECONDS
+    rows = connection.execute(
+        """
+        WITH activity AS (
+            SELECT area_id, MAX(created_at) AS last_report,
+                   SUM(created_at > :cutoff) AS recent_count
+            FROM incidents
+            WHERE created_at > :expiry
+            GROUP BY area_id
+        )
+        SELECT areas.*, recent_count,
+               CASE WHEN recent_count = 0 THEN (
+                   SELECT COUNT(*) FROM incidents
+                   WHERE area_id = areas.id
+                     AND created_at > last_report - :week
+                     AND created_at <= last_report
+               ) ELSE 0 END AS count_at_last_report
+        FROM activity JOIN areas ON areas.id = activity.area_id
+        ORDER BY areas.id
+        """,
+        {"cutoff": cutoff, "expiry": cutoff - ZONE_WEEK_SECONDS, "week": ZONE_WEEK_SECONDS},
+    )
+    areas = []
+    for row in rows:
+        count = row["recent_count"]
+        if count == 0 and row["count_at_last_report"] < RED_ZONE_MIN_INCIDENTS:
+            continue
+        areas.append({"id": row["id"], "lat": row["lat"], "lon": row["lon"],
+                      "radius_m": AREA_RADIUS_M, "incident_count": count,
+                      "status": "red" if count >= RED_ZONE_MIN_INCIDENTS else "yellow",
+                      "created_at": iso(row["created_at"])})
+    return areas
 
 
 def backup_before_location_upgrade(connection, database):
@@ -269,8 +299,8 @@ def create_app(test_config=None):
         timestamp = now()
         device = device_state(connection.execute("SELECT * FROM device WHERE id=1").fetchone(), timestamp)
         rider = rider_state(connection.execute("SELECT * FROM rider WHERE id=1").fetchone(), timestamp)
-        areas = [area_data(row) for row in connection.execute("SELECT * FROM areas ORDER BY id")]
-        totals = {colour: sum(a["status"] == colour for a in areas) for colour in ("yellow", "orange", "red")}
+        areas = active_areas(connection, timestamp)
+        totals = {colour: sum(a["status"] == colour for a in areas) for colour in ("yellow", "red")}
         connection.commit()
         return jsonify(server_time=iso(timestamp), device=device, rider=rider, areas=areas,
                        totals={"areas": len(areas), "incidents": sum(a["incident_count"] for a in areas), **totals})
@@ -354,11 +384,13 @@ def create_app(test_config=None):
             raise APIError("Impact is more than 30 seconds old.", "impact_expired", 409)
         connection.execute("DELETE FROM phone_fixes WHERE captured_at<?", (timestamp - GPS_HISTORY_SECONDS,))
         position = report_position(connection, timestamp, detected)
+        areas = active_areas(connection, timestamp)
         candidates = [(distance_m(position["lat"], position["lon"], row["lat"], row["lon"]), row)
-                      for row in connection.execute("SELECT * FROM areas ORDER BY created_at, id")]
+                      for row in areas]
         candidates = [(distance, row) for distance, row in candidates if distance <= AREA_RADIUS_M + 1e-7]
         if candidates:
-            _, area = min(candidates, key=lambda item: (round(item[0], 7), item[1]["created_at"], item[1]["id"]))
+            _, area = min(candidates, key=lambda item: (
+                round(item[0], 7), item[1]["created_at"].removesuffix("Z"), item[1]["id"]))
             area_id = area["id"]
         else:
             area_id = connection.execute("INSERT INTO areas (lat, lon, created_at) VALUES (?, ?, ?)",
@@ -369,7 +401,7 @@ def create_app(test_config=None):
             "detected_at, location_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (area_id, position["lat"], position["lon"], position["source"], source, timestamp, impact, unit,
              detected, position["method"])).lastrowid
-        area = area_data(connection.execute("SELECT * FROM areas WHERE id=?", (area_id,)).fetchone())
+        area = next(area for area in active_areas(connection, timestamp) if area["id"] == area_id)
         connection.commit()
         return jsonify(incident_id=incident_id, area=area, detected_at=iso(detected) if detected is not None else None,
                        location=position), 201
@@ -378,13 +410,14 @@ def create_app(test_config=None):
     def nearby():
         connection = db()
         connection.execute("BEGIN")
+        timestamp = now()
         if "lat" in request.args or "lon" in request.args:
             try:
                 lat, lon = coordinates({"lat": float(request.args["lat"]), "lon": float(request.args["lon"])})
             except (KeyError, ValueError):
                 raise APIError("Provide both lat and lon as numbers.") from None
         else:
-            position = effective_position(connection, now())
+            position = effective_position(connection, timestamp)
             lat, lon = position["lat"], position["lon"]
         radius = None
         if "radius" in request.args:
@@ -393,9 +426,8 @@ def create_app(test_config=None):
             except ValueError:
                 raise APIError("radius must be a number in metres.") from None
         areas = []
-        for row in connection.execute("SELECT * FROM areas ORDER BY id"):
-            area = area_data(row)
-            distance = max(0, distance_m(lat, lon, row["lat"], row["lon"]) - AREA_RADIUS_M)
+        for area in active_areas(connection, timestamp):
+            distance = max(0, distance_m(lat, lon, area["lat"], area["lon"]) - AREA_RADIUS_M)
             if radius is None or distance <= radius:
                 areas.append({**area, "distance_m": distance})
         connection.commit()

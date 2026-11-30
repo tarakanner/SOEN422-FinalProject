@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS incidents (
     location_method TEXT NOT NULL DEFAULT 'arrival'
 );
 
+CREATE INDEX IF NOT EXISTS incidents_area_created ON incidents (area_id, created_at);
+CREATE INDEX IF NOT EXISTS incidents_created ON incidents (created_at);
+
 -- Short-lived GPS history for placing delayed Reporter events at detection time.
 CREATE TABLE IF NOT EXISTS phone_fixes (
     captured_at REAL PRIMARY KEY,

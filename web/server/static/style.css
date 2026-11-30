@@ -8,7 +8,6 @@
   --surface: #fcfbf7;
   --line: #d8d7ce;
   --yellow: #c69600;
-  --orange: #d56822;
   --red: #c7433b;
   --display: 'Space Grotesk', sans-serif;
   --body: 'DM Sans', sans-serif;
@@ -117,7 +116,6 @@ select { display: block; width: 100%; min-height: 42px; padding: 10px; margin-to
 .legend b { color: var(--muted); font-weight: 400; margin-left: 2px; }
 .swatch { display: inline-block; width: 10px; height: 10px; flex-shrink: 0; border: 1px solid #20211d66; border-radius: 50% 44% 48% 45%; }
 .yellow { background: var(--yellow); }
-.orange { background: var(--orange); }
 .red { background: var(--red); }
 .area-summary { padding: 0 20px; }
 .area-summary-body { padding-bottom: 12px; }
