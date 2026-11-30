@@ -120,7 +120,12 @@ receives the wheel speed once a second and posts it to `/api/rider/speed`. It al
 from the reply (none/orange/red) back to the board, which brakes above 10 km/h in orange/red zones.
 If the page closes or the server is unreachable, the board forgets the zone after 5 s and releases
 the brake. Web Bluetooth needs Chrome or Edge on Android or desktop over HTTPS. iPhone Safari does
-not support it (the Bluefy browser does). The firmware needs the `NimBLE-Arduino` 2.x library.
+not support it (the Bluefy browser does). The firmware needs the `NimBLE-Arduino` 2.x and `LoRa`
+libraries.
+
+The rider board is also the hub for the Reporter TTGO (`firmware/collision-detection`), which has
+no Wi-Fi either. The Reporter sends impacts over LoRa, the rider board acknowledges them and holds
+them, and the connected page posts them to `/api/hazards`. Only the phone talks to the server.
 
 ## API
 

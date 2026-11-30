@@ -527,13 +527,29 @@ $("share-phone").addEventListener("click", async () => {
 /* Bike brake link over Web Bluetooth. The rider board has no Wi-Fi: it notifies its wheel speed to this
    page, the page posts it to the server, and writes the zone from the server's reply back to the board.
    If this page stops relaying, the board forgets the zone after 5 s and releases the brake.
+   The board is also the hub for the Reporter TTGO: impacts it receives over LoRa wait in the impact
+   characteristic until this page posts them to /api/hazards and writes their id back.
    UUIDs must match firmware/rider-nano/rider-nano.ino. */
 const BIKE_SERVICE = "6f0c1e10-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const BIKE_SPEED = "6f0c1e11-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const BIKE_ZONE = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";
+const BIKE_IMPACT = "6f0c1e13-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const ZONE_CODES = { orange: 1, red: 2 };
-let bike = null; // { device, speedChar, zoneChar, connecting, relaying, lastNotify, poll, polling }
-const speedListeners = new WeakSet(); // Reconnects can return the same characteristic object: listen once.
+let bike = null; // See the object built in the Connect bike handler.
+const bikeListeners = new WeakSet(); // Reconnects can return the same characteristic object: listen once.
+
+/* Chrome allows one Bluetooth read/write at a time, so all of them go through this queue. */
+function gattOp(current, operation) {
+  const run = current.gattChain.then(operation, operation);
+  current.gattChain = run.catch(() => {});
+  return run;
+}
+
+function listenOnce(characteristic, handler) {
+  if (bikeListeners.has(characteristic)) return;
+  bikeListeners.add(characteristic);
+  characteristic.addEventListener("characteristicvaluechanged", (event) => handler(event.target.value || characteristic.value));
+}
 
 function bikeMessage(message, warning = false) {
   $("bike-message").textContent = message;
@@ -554,16 +570,20 @@ async function connectBike(current) {
     const speedChar = await service.getCharacteristic(BIKE_SPEED);
     current.speedChar = speedChar;
     current.zoneChar = await service.getCharacteristic(BIKE_ZONE);
-    if (!speedListeners.has(speedChar)) {
-      speedListeners.add(speedChar);
-      speedChar.addEventListener("characteristicvaluechanged", (event) => {
-        if (bike?.speedChar !== speedChar) return;
-        bike.lastNotify = performance.now();
-        relayBikeSpeed(bike, (event.target.value || speedChar.value).getFloat32(0, true));
-      });
-    }
+    listenOnce(speedChar, (value) => {
+      if (bike?.speedChar !== speedChar) return;
+      bike.lastNotify = performance.now();
+      relayBikeSpeed(bike, value.getFloat32(0, true));
+    });
     // Some browsers (e.g. Bluefy on iPhone) may not deliver notifications; polling below covers that.
     try { await speedChar.startNotifications(); } catch { /* Fall back to polling. */ }
+    // Older bike firmware has no impact characteristic; speed and braking still work without it.
+    current.impactChar = await service.getCharacteristic(BIKE_IMPACT).catch(() => null);
+    if (current.impactChar) {
+      const impactChar = current.impactChar;
+      listenOnce(impactChar, (value) => { if (bike?.impactChar === impactChar) relayImpact(bike, value); });
+      try { await impactChar.startNotifications(); } catch { /* Polling reads it too. */ }
+    }
     clearInterval(current.poll);
     current.poll = setInterval(() => pollBikeSpeed(current), 1000);
     if (bike === current) bikeMessage(`Connected to ${current.device.name || "bike"}. Waiting for the first speed reading…`);
@@ -573,14 +593,15 @@ async function connectBike(current) {
   }
 }
 
-/* Reads the speed directly when no notification arrived in the last 1.5 s. */
+/* Reads speed and pending impacts directly when no notification arrived in the last 1.5 s. */
 async function pollBikeSpeed(current) {
   if (bike !== current || current.connecting || current.relaying || current.polling) return;
   if (!current.device.gatt.connected || performance.now() - (current.lastNotify || 0) < 1500) return;
   current.polling = true;
   try {
-    const value = await current.speedChar.readValue();
+    const value = await gattOp(current, () => current.speedChar.readValue());
     relayBikeSpeed(current, value.getFloat32(0, true));
+    if (current.impactChar) relayImpact(current, await gattOp(current, () => current.impactChar.readValue()));
   } catch (error) {
     if (bike === current) bikeMessage(`Could not read bike speed: ${error.message}`, true);
   } finally {
@@ -597,13 +618,44 @@ async function relayBikeSpeed(current, speed) {
     if (bike !== current) return;
     const zone = reply.zone?.status;
     const code = Uint8Array.of(ZONE_CODES[zone] ?? 0);
-    await (current.zoneChar.writeValueWithoutResponse ? current.zoneChar.writeValueWithoutResponse(code) : current.zoneChar.writeValue(code));
+    await gattOp(current, () => (current.zoneChar.writeValueWithoutResponse
+      ? current.zoneChar.writeValueWithoutResponse(code) : current.zoneChar.writeValue(code)));
     const mode = performance.now() - (current.lastNotify || 0) < 1500 ? "" : " (polling)";
     bikeMessage(`Bike connected${mode} · ${speed.toFixed(1)} km/h · ${zone ? `inside ${zone} zone` : "no brake zone"}`, !!zone);
   } catch (error) {
     if (bike === current) bikeMessage(`Relay failed: ${error.message} The bike releases its brake if this continues for 5 s.`, true);
   } finally {
     current.relaying = false;
+  }
+}
+
+/* Value: id (u16), deviation in mg (u16), ms since detection (u32), little-endian; empty when nothing waits.
+   Each impact is posted once, like the Reporter used to: an uncertain upload is not retried, because the
+   server may already have counted it. The id is written back either way so the hub moves on. */
+async function relayImpact(current, value) {
+  if (bike !== current || current.impactBusy || !value || value.byteLength < 8) return;
+  const id = value.getUint16(0, true);
+  const impactG = value.getUint16(2, true) / 1000;
+  const ageMs = value.getUint32(4, true);
+  current.impactBusy = true;
+  try {
+    if (!current.postedImpacts.has(id)) {
+      current.postedImpacts.add(id);
+      try {
+        const result = await api("/api/hazards", "POST", {
+          source: "ttgo", impact: impactG, impact_unit: "g", detected_at: new Date(Date.now() - ageMs).toISOString(),
+        });
+        feedback(`Reporter impact (${impactG.toFixed(2)} g) added · Area ${result.area.id} now has ${result.area.incident_count} incidents (${result.area.status}).`);
+        refresh();
+      } catch (error) {
+        feedback(`Reporter impact (${impactG.toFixed(2)} g) not added: ${error.message}`, true);
+      }
+    }
+    await gattOp(current, () => current.impactChar.writeValue(Uint8Array.of(id & 0xff, id >> 8)));
+  } catch {
+    // Acknowledgement lost: the hub repeats this impact, and the id check above stops a second post.
+  } finally {
+    current.impactBusy = false;
   }
 }
 
@@ -645,7 +697,11 @@ $("bike-connect").addEventListener("click", async () => {
     bikeMessage(error.name === "NotFoundError" ? "No bike selected." : `Bluetooth unavailable: ${error.message}`, error.name !== "NotFoundError");
     return;
   }
-  const current = { device, speedChar: null, zoneChar: null, connecting: false, relaying: false, lastNotify: 0, poll: null, polling: false };
+  const current = {
+    device, speedChar: null, zoneChar: null, impactChar: null, gattChain: Promise.resolve(),
+    connecting: false, relaying: false, polling: false, impactBusy: false, lastNotify: 0, poll: null,
+    postedImpacts: new Set(), // Impact ids already posted, kept across reconnects to this bike.
+  };
   bike = current;
   device.addEventListener("gattserverdisconnected", () => onBikeDisconnected(current));
   try {

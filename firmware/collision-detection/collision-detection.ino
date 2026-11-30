@@ -1,11 +1,14 @@
 #include <Wire.h>
 #include <Adafruit_LSM303_Accel.h>
 #include <math.h>
-#include "cloud.h"
+#include "lora_link.h"
 
-// TTGO LoRa V1.3 (20190614), existing GY-511 wiring.
-constexpr int SENSOR_SDA = 17; // Green
-constexpr int SENSOR_SCL = 16; // Blue
+// GY-511 I2C pins, chosen at startup for the board:
+// - TTGO LoRa V1.3 (20190614): SDA 17 (green), SCL 16 (blue), the original wiring.
+// - TTGO LoRa32 V2.1 / ESP32-PICO-D4: 16/17 belong to the built-in flash, so the sensor shares the
+//   OLED's I2C bus instead: SDA 21, SCL 22 (accelerometer 0x19 and OLED 0x3C don't clash).
+int sensorSda = 17;
+int sensorScl = 16;
 constexpr uint32_t SAMPLE_MS = 10; // Approximately 100 Hz
 constexpr uint32_t PRINT_MS = 200;
 constexpr uint32_t COOLDOWN_MS = 1000;
@@ -46,11 +49,15 @@ bool readRegisters(uint8_t reg, uint8_t *data, size_t length) {
 
 void setup() {
   Serial.begin(115200);
-  startCloudReporting();
-  Wire.begin(SENSOR_SDA, SENSOR_SCL, 100000);
+  startLoraLink();
+  if (isPicoD4Board()) {
+    sensorSda = 21;
+    sensorScl = 22;
+  }
+  Wire.begin(sensorSda, sensorScl, 100000);
   Wire.setTimeOut(20);
-  Serial.println("\nRoadwatch Reporter: impact detection; SDA=17 SCL=16");
-  Serial.println("Send r to recalibrate. Keep the breadboard still at startup.");
+  Serial.printf("\nRoadwatch Reporter on %s: impact detection; SDA=%d SCL=%d\n", ESP.getChipModel(), sensorSda, sensorScl);
+  Serial.println("Send r to recalibrate, t to send a test impact over LoRa. Keep the breadboard still at startup.");
   for (uint8_t address = 8; address < 120; ++address) {
     Wire.beginTransmission(address);
     if (Wire.endTransmission() == 0) Serial.printf("I2C device: 0x%02X\n", address);
@@ -77,9 +84,16 @@ void setup() {
 }
 
 void loop() {
-  if (Serial.available() && Serial.read() == 'r') {
-    clearCalibration();
-    Serial.println("Recalibrating: keep the board still.");
+  if (Serial.available()) {
+    const int command = Serial.read();
+    if (command == 'r') {
+      clearCalibration();
+      Serial.println("Recalibrating: keep the board still.");
+    } else if (command == 't') {
+      // Link test without the sensor: a fake 1.0 g impact. It reaches the map like a real one.
+      Serial.println("TEST impact 1.000g queued for LoRa.");
+      queueImpact(1.0f, millis());
+    }
   }
   const uint32_t now = millis();
   if (!sensorReady || now - lastSample < SAMPLE_MS) return;

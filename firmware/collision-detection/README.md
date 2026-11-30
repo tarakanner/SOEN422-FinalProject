@@ -10,6 +10,12 @@ LSM303DLHC accelerometer. Keep the existing wiring:
 | SDA | GPIO17 | Green |
 | SCL | GPIO16 | Blue |
 
+**TTGO LoRa32 V2.1 (T3 V1.6.1, ESP32-PICO-D4 chip):** GPIO16/17 are wired to the
+chip's built-in flash, so the wiring above makes it reboot in a loop (`TG1WDT_SYS_RESET`).
+On this board, wire GY-511 **SDA to GPIO21** and **SCL to GPIO22**, sharing the OLED's
+I2C bus. The firmware detects the chip and picks these pins (and LoRa reset GPIO23)
+automatically. The startup line prints the chip model and pins in use.
+
 The LoRa V1.3 OLED uses GPIO21/22, without a GPIO reset connection. This
 sensor bus can use GPIO17/16 independently. No display library is used.
 See [LilyGO's V1.3 definitions](https://github.com/Xinyuan-LilyGO/LilyGo-LoRa-Series/blob/master/examples/OLED/SSD1306UiDemo/utilities.h#L143-L181).
@@ -19,16 +25,15 @@ is initialized/read. Runtime sampling checks I2C transfer results directly.
 
 ## Run from the repository root
 
-For a complete run, turn on your configured hotspot and connect the TTGO over USB:
+Connect the TTGO over USB:
 
 ```sh
 make ttgo
 ```
 
-This compiles, uploads, and opens the serial monitor. The Reporter joins the
-hotspot automatically using ignored `secrets.h`; there is no password on the
-command line. The firmware keeps running after Ctrl-C closes the monitor and
-also reconnects on power-up without a Mac command.
+This compiles, uploads, and opens the serial monitor. The firmware keeps running
+after Ctrl-C closes the monitor, and it starts on power-up without a computer.
+Run `make ttgo-setup` once to install the libraries, including `LoRa`.
 
 If more than one USB serial device is connected, specify the TTGO:
 
@@ -112,61 +117,52 @@ sampled deviation 0.024g, zero collision events, and zero I2C errors.
 This is a limited bench check; mounting and road-vibration calibration remain.
 
 
-## Connect to the cloud map
+## Send impacts to the map (LoRa → rider TTGO → phone)
 
-1. Copy `secrets.example.h` to `secrets.h` in this folder. Enter your hotspot
-   name/password locally; `secrets.h` is ignored by Git. Keep `SERVER_URL` at
-   `https://roadwatchproject.pythonanywhere.com` (no trailing slash).
-2. Enable a 2.4 GHz hotspot. On iPhone enable Allow Others to Join and Maximize
-   Compatibility. The Mac may stay on a different internet connection; both
-   devices access the public cloud website independently.
-3. Upload and monitor with the commands above. Leave the board still until
-   `READY`; also wait for `WIFI connected` and `CLOUD reachable: HTTPS verified`.
-   Network time is synchronized automatically for TLS certificate validation.
-4. Open https://roadwatchproject.pythonanywhere.com . Use Pick test location
-   on map → Apply test location (or the existing manual location). Manual
-   coordinates are simulated; the accelerometer and hotspot do not supply GPS.
-   Alternatively use the phone's location with its page open; fixes expire
-   after 15 seconds for current-location operations. Timestamped impacts use
-   recent GPS history as described below.
-5. Make one distinct jolt. Serial should show `COLLISION`, then `CLOUD accepted`
-   with the incident/area identifiers. The map polls every 2 seconds. Reports
-   within 25 m of an existing area increase that area's count rather than
-   necessarily creating a new marker. Do not press Mock collision for this test.
+The Reporter has no Wi-Fi. It sends each impact over LoRa to the rider TTGO
+(`firmware/rider-nano`). The rider TTGO forwards it over Bluetooth to the phone
+that has the Roadwatch page open and **Connect bike** pressed. The page then posts it:
 
-Uploads use `POST /api/hazards` with
+```
+Reporter --LoRa--> rider TTGO --Bluetooth--> phone page --HTTPS--> POST /api/hazards
+```
+
+1. Flash both boards. The rider TTGO's Serial should show `LoRa: listening for the Reporter`,
+   and the Reporter's should show `LORA ready at 915 MHz`. Both boards must use the same
+   frequency (`LORA_FREQUENCY` in `lora_link.cpp` and `rider-nano.ino`): 915 MHz for
+   North America, or 868/433 MHz if your boards are those variants (check the label).
+2. On the phone, open the site, press **Connect bike**, and set a location (phone
+   sharing or **Pick test location on map**).
+3. Leave the Reporter still until `READY`, then make one distinct jolt. The Reporter
+   prints `COLLISION`, then `LORA impact #N delivered to hub`. The rider TTGO prints
+   `Impact from Reporter …`, and the page shows `Reporter impact (… g) added · Area …`.
+
+The page posts the same body as before:
 `{"source":"ttgo","impact":0.85,"impact_unit":"g","detected_at":"2026-11-27T21:00:00.123Z"}`.
-Here `impact` means the absolute acceleration-magnitude deviation from the
-measured baseline at the trigger sample. The Reporter freezes a network-synchronized
-UTC timestamp at detection, before
-queueing or uploading. In phone mode, the server matches real or simulated fixes around that
-impact time; manual mode uses the selected test location. The server also stores
-its acceptance timestamp and assigns the area using the matched coordinates.
-The reporter does not
-change the map's location mode or send simulated coordinates on its own.
+`impact` is the absolute acceleration-magnitude deviation from the measured
+baseline at the trigger sample. Neither TTGO has a real-time clock. The Reporter
+sends how many milliseconds ago the impact happened, the rider TTGO keeps that
+age up to date, and the phone turns it into `detected_at` using its own clock.
+The server then matches phone or simulated GPS history around that time, as before.
 
-HTTPS validates the server using ISRG Root X2, downloaded from Let's Encrypt;
-no certificate verification bypass is used. `cloud_ca.h` must be updated if the
-hosting certificate chain switches to another root. Serial never prints the
-hotspot password; ignored build binaries still contain the configured credentials.
+Delivery rules:
+- **Reporter → rider TTGO:** each impact carries a sequence number and is resent
+  up to 5 times until the rider TTGO acknowledges it. The rider TTGO drops repeats,
+  so a resend after a lost acknowledgement still counts once. Impacts that are not
+  acknowledged within 5 s are dropped.
+- **Rider TTGO → phone:** up to 8 impacts wait on the rider TTGO for up to 20 s,
+  so a short Bluetooth dropout doesn't lose them. The server rejects impacts older than 30 s.
+- **Phone → server:** each impact is posted once. An uncertain or failed POST is not
+  retried, because the server may already have counted it. Inspect the map count
+  before repeating a test.
 
-Sensing continues while the separate network task handles DNS/TLS/HTTP. Wi-Fi
-reconnects automatically. Events detected without Wi-Fi/network time are skipped.
-A four-entry RAM queue decouples sensing from uploading; unsent events older than
-5 seconds are discarded. Events are not persisted or replayed after an outage.
 HTTP 409 can mean missing GPS history, an expired event, or no selected manual
-location; the server reason is printed. Failed or uncertain POSTs are
-not retried because the server may already have counted them; inspect the map
-count before repeating a test. For phone positioning, the server keeps 60 seconds
-of fixes, accepts events up
-to 30 seconds old, and interpolates bracketing fixes within 5 seconds of impact
-or uses a nearest fix within 5 seconds. Missing history is rejected rather than
-using arrival-time coordinates. Keep phone sharing active on the same bike.
-Manual test locations should remain steady during the bench test. This provides
-no exactly-once
-delivery guarantee and requires hotspot internet access and functioning NTP/DNS.
+location. The page shows the server's reason. For phone positioning, the server
+keeps 60 seconds of fixes, accepts events up to 30 seconds old, and interpolates
+between the fixes on either side within 5 seconds of the impact, or uses the nearest
+fix within 5 seconds.
 
-Cloud hardware check (2026-11-27): iPhone hotspot connection obtained
+Earlier Wi-Fi version, hardware check (2026-11-27): iPhone hotspot connection obtained
 172.20.10.2; SNTP completed and the verified HTTPS state request succeeded.
 Eight impact uploads received HTTP 201. The live API count increased from
 15 to 23 incidents, with a new area (ID 14) containing 8 incidents, orange,

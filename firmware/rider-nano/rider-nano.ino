@@ -4,8 +4,15 @@
 //
 //   board --(speed notify)--> phone browser --(POST /api/rider/speed)--> server
 //   board <--(zone write)---- phone browser <--(reply: zone)------------- server
+//
+// It is also the hub for the Reporter TTGO (firmware/collision-detection): impacts arrive over LoRa,
+// are acknowledged, and wait here until the phone reads them over Bluetooth and posts them to the server.
+//
+//   Reporter --(LoRa impact)--> board --(impact notify)--> phone browser --(POST /api/hazards)--> server
 #include <ESP32Servo.h>
+#include <LoRa.h>          // Library manager: "LoRa" by Sandeep Mistry
 #include <NimBLEDevice.h>  // Library manager: "NimBLE-Arduino" (2.x)
+#include <SPI.h>
 
 // ================================================================ Settings
 // ---- Brake servo
@@ -51,6 +58,20 @@ const char *BLE_NAME = "Roadwatch Rider";
 const char *SERVICE_UUID = "6f0c1e10-7d2a-4b8e-9c55-2a4e0f7b9d01";
 const char *SPEED_UUID = "6f0c1e11-7d2a-4b8e-9c55-2a4e0f7b9d01";  // Read/notify: float32 km/h, little-endian
 const char *ZONE_UUID = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";   // Write: 1 byte, 0 none / 1 orange / 2 red
+// Read/notify: oldest pending impact as id(u16) deviation_mg(u16) age_ms(u32), or empty if none.
+// Write: the id (u16) once the phone has posted it, which removes it.
+const char *IMPACT_UUID = "6f0c1e13-7d2a-4b8e-9c55-2a4e0f7b9d01";
+
+// ---- LoRa link to the Reporter (must match firmware/collision-detection/lora_link.cpp)
+// TTGO LoRa32 radio pins. Reset is 14 on V1.3 (plain ESP32) and 23 on V2.1 (ESP32-PICO-D4).
+const int LORA_SCK = 5, LORA_MISO = 19, LORA_MOSI = 27, LORA_CS = 18, LORA_IRQ = 26;
+const long LORA_FREQUENCY = 915E6;  // North America. Use 868E6 / 433E6 if your boards are those variants.
+const uint8_t LINK_MAGIC0 = 'R', LINK_MAGIC1 = 'W', LINK_IMPACT = 1, LINK_ACK = 2;
+// Impact: R W 1 id(2) seq(2) deviation_mg(2) age_ms(2)   ACK: R W 2 id(2) seq(2)   (little-endian)
+const int IMPACT_PACKET_LEN = 11, ACK_PACKET_LEN = 7;
+const unsigned long IMPACT_HOLD_MS = 20000;     // The server rejects impacts older than 30 s.
+const unsigned long IMPACT_RENOTIFY_MS = 2000;  // Repeat the pending impact in case the page missed it.
+const unsigned long IMPACT_REFRESH_MS = 250;    // Keeps age_ms current for phones that poll instead.
 
 // ---- Reporting
 const unsigned long PRINT_INTERVAL_MS = 1000;   // Serial status line.
@@ -117,6 +138,8 @@ NimBLECharacteristic *speedChar = nullptr;
 volatile Zone reportedZone = ZONE_NONE;  // Zone the phone last wrote.
 volatile unsigned long zoneUpdatedMs = 0;
 volatile unsigned long zoneWrites = 0;
+NimBLECharacteristic *impactChar = nullptr;
+volatile int32_t ackedImpactId = -1;  // Written by the phone; handled in loop().
 
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer *, NimBLEConnInfo &info) override {
@@ -141,6 +164,14 @@ class ZoneCallbacks : public NimBLECharacteristicCallbacks {
   }
 };
 
+// The phone acknowledges an impact by writing its id back once it has posted it.
+class ImpactCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic *chr, NimBLEConnInfo &) override {
+    NimBLEAttValue value = chr->getValue();
+    if (value.size() == 2) ackedImpactId = value[0] | (value[1] << 8);
+  }
+};
+
 void setupBluetooth() {
   NimBLEDevice::init(BLE_NAME);
   bleServer = NimBLEDevice::createServer();
@@ -151,6 +182,9 @@ void setupBluetooth() {
   speedChar->setValue(0.0f);
   NimBLECharacteristic *zoneChar = service->createCharacteristic(ZONE_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
   zoneChar->setCallbacks(new ZoneCallbacks());
+  impactChar = service->createCharacteristic(IMPACT_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE);
+  impactChar->setCallbacks(new ImpactCallbacks());
+  impactChar->setValue((const uint8_t *)"", 0);
   service->start();
   NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(SERVICE_UUID);  // The web page filters on this UUID.
@@ -193,6 +227,128 @@ void checkOverrideButton() {
   if (millis() - changedMs < BUTTON_DEBOUNCE_MS || held == overrideHeld) return;
   overrideHeld = held;
   Serial.println(held ? "Override held: brake released, zones ignored" : "Override released: zone braking active again");
+}
+
+// ================================================================ Impacts from the Reporter (LoRa)
+// Only loop() touches this queue. Bluetooth callbacks just record the acknowledged id.
+struct PendingImpact {
+  uint16_t id;
+  uint16_t deviationMg;
+  unsigned long detectedMs;  // millis() on this board, corrected by the age the Reporter sent.
+};
+const int MAX_PENDING = 8;
+PendingImpact pending[MAX_PENDING];
+int pendingCount = 0;
+uint16_t nextImpactId = 0;
+bool loraReady = false;
+unsigned long loraImpacts = 0;  // Distinct impacts received.
+unsigned long impactsDelivered = 0;
+uint16_t lastReporterId = 0, lastReporterSeq = 0;
+bool haveLastReporter = false;
+unsigned long lastImpactNotify = 0, lastImpactRefresh = 0;
+
+uint16_t get16(const uint8_t *at) { return at[0] | (at[1] << 8); }
+void put16(uint8_t *at, uint16_t value) {
+  at[0] = value & 0xFF;
+  at[1] = value >> 8;
+}
+
+void setupLora() {
+  SPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
+  LoRa.setPins(LORA_CS, strstr(ESP.getChipModel(), "PICO") ? 23 : 14, LORA_IRQ);
+  loraReady = LoRa.begin(LORA_FREQUENCY);
+  if (loraReady) LoRa.enableCrc();
+  nextImpactId = (uint16_t)esp_random();  // After a reboot, ids must not repeat ones the page already posted.
+  Serial.println(loraReady ? "LoRa: listening for the Reporter" : "LoRa: radio not found, Reporter impacts disabled");
+}
+
+// Puts the oldest pending impact (or nothing) in the Bluetooth characteristic; notifies if asked.
+void publishImpact(bool notify) {
+  lastImpactRefresh = millis();
+  if (pendingCount == 0) {
+    impactChar->setValue((const uint8_t *)"", 0);
+    return;
+  }
+  const PendingImpact &head = pending[0];
+  uint8_t value[8];
+  put16(value, head.id);
+  put16(value + 2, head.deviationMg);
+  const uint32_t age = millis() - head.detectedMs;
+  memcpy(value + 4, &age, 4);  // ESP32 is little-endian.
+  impactChar->setValue(value, sizeof value);
+  if (notify && phoneConnected()) {
+    impactChar->notify();
+    lastImpactNotify = millis();
+  }
+}
+
+void popImpact() {
+  for (int i = 1; i < pendingCount; ++i) pending[i - 1] = pending[i];
+  pendingCount--;
+}
+
+void addImpact(uint16_t deviationMg, unsigned long detectedMs) {
+  if (pendingCount == MAX_PENDING) {
+    Serial.println("Impact queue full: dropping the oldest");
+    popImpact();
+  }
+  pending[pendingCount++] = {nextImpactId++, deviationMg, detectedMs};
+  publishImpact(true);  // The head may have changed (first impact, or the oldest was dropped).
+}
+
+// Receives Reporter packets, acknowledges every valid one (so it stops retrying), and queues new ones.
+void pollLora() {
+  if (!loraReady) return;
+  const int size = LoRa.parsePacket();
+  if (size == 0) return;
+  uint8_t packet[IMPACT_PACKET_LEN];
+  if (size != IMPACT_PACKET_LEN) {
+    while (LoRa.available()) LoRa.read();  // Not ours.
+    return;
+  }
+  LoRa.readBytes(packet, sizeof packet);
+  if (packet[0] != LINK_MAGIC0 || packet[1] != LINK_MAGIC1 || packet[2] != LINK_IMPACT) return;
+  const uint16_t reporter = get16(packet + 3), seq = get16(packet + 5);
+  const uint16_t deviationMg = get16(packet + 7), ageMs = get16(packet + 9);
+  const int rssi = LoRa.packetRssi();
+
+  uint8_t ack[ACK_PACKET_LEN] = {LINK_MAGIC0, LINK_MAGIC1, LINK_ACK};
+  put16(ack + 3, reporter);
+  put16(ack + 5, seq);
+  LoRa.beginPacket();
+  LoRa.write(ack, sizeof ack);
+  LoRa.endPacket();  // ~30 ms of airtime; the servo easing simply resumes afterwards.
+
+  // A retry after a lost ACK repeats the sequence number: acknowledge it again, but count it once.
+  if (haveLastReporter && reporter == lastReporterId && seq == lastReporterSeq) return;
+  haveLastReporter = true;
+  lastReporterId = reporter;
+  lastReporterSeq = seq;
+  loraImpacts++;
+  Serial.printf("Impact from Reporter %04X: %.3f g, %u ms ago, RSSI %d dBm\n", reporter, deviationMg / 1000.0, ageMs, rssi);
+  addImpact(deviationMg, millis() - ageMs);
+}
+
+// Handles phone acknowledgements, expiry, and keeping the Bluetooth value fresh.
+void serviceImpacts() {
+  const int32_t acked = ackedImpactId;
+  if (acked >= 0) {
+    ackedImpactId = -1;
+    if (pendingCount > 0 && pending[0].id == acked) {
+      popImpact();
+      impactsDelivered++;
+      publishImpact(true);
+    }
+  }
+  bool expired = false;
+  while (pendingCount > 0 && millis() - pending[0].detectedMs > IMPACT_HOLD_MS) {
+    Serial.printf("Impact %u expired: no phone picked it up within %lu s\n", pending[0].id, IMPACT_HOLD_MS / 1000);
+    popImpact();
+    expired = true;
+  }
+  if (expired) publishImpact(true);
+  else if (pendingCount > 0 && phoneConnected() && millis() - lastImpactNotify >= IMPACT_RENOTIFY_MS) publishImpact(true);
+  else if (pendingCount > 0 && millis() - lastImpactRefresh >= IMPACT_REFRESH_MS) publishImpact(false);
 }
 
 // ================================================================ Brake servo
@@ -278,13 +434,16 @@ void printStatus() {
   if (!phoneConnected()) snprintf(link, sizeof link, "BLE: waiting for phone");
   else if (zoneUpdatedMs == 0) snprintf(link, sizeof link, "BLE: phone connected, no zone yet");
   else snprintf(link, sizeof link, "BLE: zone %lus ago (%lu writes)", (millis() - zoneUpdatedMs) / 1000, zoneWrites);
+  char lora[48];
+  if (loraReady) snprintf(lora, sizeof lora, "LoRa impacts %lu, sent %lu, waiting %d", loraImpacts, impactsDelivered, pendingCount);
+  else snprintf(lora, sizeof lora, "LoRa off");
   // Sensor pin: HIGH = magnet away (open), LOW = magnet near (closed). Stuck on one value while
   // the wheel turns means the sensor is not switching (power, wiring or magnet distance).
   char brake[24];
   if (overrideActive()) snprintf(brake, sizeof brake, "OVERRIDE (held)");
   else snprintf(brake, sizeof brake, braking ? "ON" : "off");
-  Serial.printf("Speed %5.1f km/h | wheel turns %lu | sensor %s | zone %s | brake %s | %s\n", limitedSpeedKmh,
-                turns, digitalRead(REED_PIN) ? "HIGH" : "LOW", ZONE_NAMES[currentZone()], brake, link);
+  Serial.printf("Speed %5.1f km/h | wheel turns %lu | sensor %s | zone %s | brake %s | %s | %s\n", limitedSpeedKmh,
+                turns, digitalRead(REED_PIN) ? "HIGH" : "LOW", ZONE_NAMES[currentZone()], brake, link, lora);
 }
 
 // ================================================================ Arduino entry points
@@ -303,6 +462,7 @@ void setup() {
   Serial.printf("Brakes in orange/red zones above %.0f km/h\n", BRAKE_SPEED_KMH);
   Serial.printf("Override button on GPIO %d: hold to release the brake\n", OVERRIDE_PIN);
   setupBluetooth();
+  setupLora();
   Serial.printf("Bluetooth: advertising as \"%s\". Open the Roadwatch page and press Connect bike.\n", BLE_NAME);
 }
 
@@ -313,6 +473,8 @@ void loop() {
   updateBrakeServo();
   updateBuzzer();
   notifySpeed();
+  pollLora();
+  serviceImpacts();
   printStatus();
   delay(5);
 }

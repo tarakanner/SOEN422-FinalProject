@@ -43,7 +43,7 @@ case "${1:-compile}" in
   setup)
     "$CLI" core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
     "$CLI" core install esp32:esp32@3.3.12 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-    "$CLI" lib install 'Adafruit LSM303 Accel@1.1.9' 'Adafruit Unified Sensor@1.1.15' 'Adafruit BusIO@1.17.4'
+    "$CLI" lib install 'Adafruit LSM303 Accel@1.1.9' 'Adafruit Unified Sensor@1.1.15' 'Adafruit BusIO@1.17.4' 'LoRa@0.8.0'
     ;;
   ports) "$CLI" board list ;;
   compile) compile ;;
