@@ -40,18 +40,17 @@ or a new manual test location. Run only one application instance for this demo.
 
 ## Run the Reporter
 
-Turn on the hotspot configured in the local, ignored
-`firmware/collision-detection/secrets.h`, connect the TTGO over USB, then run:
+Connect the Reporter TTGO over USB, then run:
 
 ```sh
-make ttgo       # Compile, upload, and open Serial; firmware joins the hotspot
+make ttgo       # Compile, upload, and open Serial
 ```
 
 With multiple USB boards, add `SERIAL_PORT=/dev/cu.usbserial-57450005571`.
 Use `make ttgo-monitor` to view a board that is already programmed, and
 `make ttgo-setup` on a new machine. See the [firmware guide](firmware/collision-detection/README.md)
-for credentials, dependencies and calibration. Ctrl-C closes the monitor; the
-board continues detecting and uploading.
+for dependencies and calibration. Ctrl-C closes the monitor. The Reporter keeps
+detecting impacts and sending them over LoRa to the rider TTGO.
 
 ## Try the demo
 

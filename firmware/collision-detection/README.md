@@ -129,7 +129,7 @@ Reporter --LoRa--> rider TTGO --Bluetooth--> phone page --HTTPS--> POST /api/haz
 
 1. Flash both boards. The rider TTGO's Serial should show `LoRa: listening for the Reporter`,
    and the Reporter's should show `LORA ready at 915 MHz`. Both boards must use the same
-   frequency (`LORA_FREQUENCY` in `lora_link.cpp` and `rider-nano.ino`): 915 MHz for
+   frequency (`LORA_FREQUENCY` in `collision-detection.ino` and `rider-nano.ino`): 915 MHz for
    North America, or 868/433 MHz if your boards are those variants (check the label).
 2. On the phone, open the site, press **Connect bike**, and set a location (phone
    sharing or **Pick test location on map**).

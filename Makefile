@@ -15,7 +15,7 @@ dev:
 test:
 	cd web && "$(VENV)/bin/python" -m unittest discover -s tests -v
 
-# Turn on the hotspot first; credentials live in ignored firmware/.../secrets.h.
+# The Reporter sends impacts over LoRa to the rider TTGO.
 # With one USB board connected, the serial port is detected automatically.
 ttgo:
 	bash scripts/reporter.sh run "$(SERIAL_PORT)"

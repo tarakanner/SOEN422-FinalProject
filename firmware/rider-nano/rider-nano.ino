@@ -62,7 +62,7 @@ const char *ZONE_UUID = "6f0c1e12-7d2a-4b8e-9c55-2a4e0f7b9d01";   // Write: 1 by
 // Write: the id (u16) once the phone has posted it, which removes it.
 const char *IMPACT_UUID = "6f0c1e13-7d2a-4b8e-9c55-2a4e0f7b9d01";
 
-// ---- LoRa link to the Reporter (must match firmware/collision-detection/lora_link.cpp)
+// ---- LoRa link to the Reporter (must match firmware/collision-detection/collision-detection.ino)
 // TTGO LoRa32 radio pins. Reset is 14 on V1.3 (plain ESP32) and 23 on V2.1 (ESP32-PICO-D4).
 const int LORA_SCK = 5, LORA_MISO = 19, LORA_MOSI = 27, LORA_CS = 18, LORA_IRQ = 26;
 const long LORA_FREQUENCY = 915E6;  // North America. Use 868E6 / 433E6 if your boards are those variants.
