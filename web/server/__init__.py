@@ -7,6 +7,7 @@ import time
 import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 
 from flask import Flask, current_app, g, jsonify, render_template, request
@@ -234,6 +235,7 @@ def backup_before_location_upgrade(connection, database):
 
 def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True)
+    app_js_version = sha256(Path(app.static_folder, "app.js").read_bytes()).hexdigest()[:16]
     app.config.from_mapping(DATABASE=os.environ.get("DATABASE_PATH", str(Path(app.instance_path) / "hazards.sqlite3")),
                             CLOCK=time.time, MAX_CONTENT_LENGTH=16_384)
     if test_config:
@@ -285,7 +287,9 @@ def create_app(test_config=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html", area_radius_m=AREA_RADIUS_M)
+        return render_template("index.html", area_radius_m=AREA_RADIUS_M, app_js_version=app_js_version), {
+            "Cache-Control": "no-cache",
+        }
 
     @app.get("/api/state")
     def state():

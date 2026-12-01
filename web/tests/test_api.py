@@ -250,7 +250,10 @@ class DemoTests(unittest.TestCase):
         self.assertIsNone(self.client.post("/api/rider/speed", json={"speed_kmh": 12}).json["zone"])
 
     def test_page_assets_and_json_errors(self):
-        self.assertEqual(self.client.get("/").status_code, 200)
+        page = self.client.get("/")
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.headers["Cache-Control"], "no-cache")
+        self.assertRegex(page.get_data(as_text=True), r'/static/app\.js\?v=[a-f0-9]{16}"')
         for asset in ("app.js", "style.css"):
             with self.client.get(f"/static/{asset}") as response:
                 self.assertEqual(response.status_code, 200)
