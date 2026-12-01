@@ -44,6 +44,14 @@ class FakeClient:
 
 class DeploymentTests(unittest.TestCase):
     @patch.object(deployment, "verify_live")
+    def test_reload_connection_failure_checks_live_revision_before_rollback(self, verify):
+        client = FakeClient()
+        with patch.object(client, "reload", side_effect=deployment.APIConnectionError("Response lost")):
+            deployment.deploy(client, REVISION, FILES)
+        verify.assert_called_once_with(REVISION)
+        self.assertEqual(client.events[-1], ("configure", f"{deployment.HOME}/roadwatch-releases/{REVISION}/web"))
+
+    @patch.object(deployment, "verify_live")
     def test_stages_complete_release_before_switch_and_preserves_database(self, verify):
         client = FakeClient()
         deployment.deploy(client, REVISION, FILES)

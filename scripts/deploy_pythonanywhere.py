@@ -30,6 +30,10 @@ class DeploymentError(Exception):
     pass
 
 
+class APIConnectionError(DeploymentError):
+    pass
+
+
 class APIClient:
     def __init__(self, token):
         if not token:
@@ -51,7 +55,7 @@ class APIClient:
             # Do not print response bodies, headers, or credentials.
             raise DeploymentError(f"PythonAnywhere {method} {endpoint}: HTTP {error.code}.") from None
         except (URLError, TimeoutError):
-            raise DeploymentError(f"PythonAnywhere {method} {endpoint}: connection failed.") from None
+            raise APIConnectionError(f"PythonAnywhere {method} {endpoint}: connection failed.") from None
 
     def read(self, path):
         return self.call("GET", "/files/path" + quote(path, safe="/"))
@@ -153,7 +157,10 @@ def deploy(client, revision, files):
         switched = True
         client.upload(WSGI, wsgi_source(source, revision))
         client.configure(source)
-        client.reload()
+        try:
+            client.reload()
+        except APIConnectionError:
+            print("Reload response unavailable. Checking whether the new revision went live.")
         verify_live(revision)
     except Exception:
         if switched:
