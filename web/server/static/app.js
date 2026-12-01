@@ -669,7 +669,9 @@ async function relayImpact(current, value) {
         const result = await api("/api/hazards", "POST", {
           source: "ttgo", impact: impactG, impact_unit: "g", detected_at: new Date(Date.now() - ageMs).toISOString(),
         });
-        feedback(`Reporter impact (${impactG.toFixed(2)} g) added · Area ${result.area.id} now has ${result.area.incident_count} incidents (${result.area.status}).`);
+        feedback(result.area
+          ? `Reporter impact (${impactG.toFixed(2)} g) added · Area ${result.area.id} now has ${result.area.incident_count} incidents (${result.area.status}).`
+          : `Reporter impact (${impactG.toFixed(2)} g) saved without a GPS location.`);
         refresh();
       } catch (error) {
         feedback(`Reporter impact (${impactG.toFixed(2)} g) not added: ${error.message}`, true);

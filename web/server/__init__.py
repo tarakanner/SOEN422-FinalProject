@@ -379,7 +379,17 @@ def create_app(test_config=None):
         if detected is not None and timestamp - detected > MAX_REPORT_AGE_SECONDS:
             raise APIError("Impact is more than 30 seconds old.", "impact_expired", 409)
         connection.execute("DELETE FROM phone_fixes WHERE captured_at<?", (timestamp - GPS_HISTORY_SECONDS,))
-        position = report_position(connection, timestamp, detected)
+        try:
+            position = report_position(connection, timestamp, detected)
+        except APIError as error:
+            if source != "ttgo" or error.code != "impact_location_unavailable":
+                raise
+            unlocated_id = connection.execute(
+                "INSERT INTO unlocated_impacts (detected_at, created_at, impact, impact_unit) VALUES (?, ?, ?, ?)",
+                (detected, timestamp, impact, unit)).lastrowid
+            connection.commit()
+            return jsonify(unlocated_impact_id=unlocated_id, area=None, location=None,
+                           detected_at=iso(detected)), 201
         areas = active_areas(connection, timestamp)
         candidates = [(distance_m(position["lat"], position["lon"], row["lat"], row["lon"]), row)
                       for row in areas]
@@ -435,6 +445,7 @@ def create_app(test_config=None):
         connection = db()
         with connection:
             connection.execute("DELETE FROM incidents")
+            connection.execute("DELETE FROM unlocated_impacts")
             connection.execute("DELETE FROM areas")
         return jsonify(message="All demo areas and incidents cleared.")
 

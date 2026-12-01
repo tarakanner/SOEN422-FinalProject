@@ -35,6 +35,14 @@ CREATE TABLE IF NOT EXISTS incidents (
 CREATE INDEX IF NOT EXISTS incidents_area_created ON incidents (area_id, created_at);
 CREATE INDEX IF NOT EXISTS incidents_created ON incidents (created_at);
 
+CREATE TABLE IF NOT EXISTS unlocated_impacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    detected_at REAL NOT NULL,
+    created_at REAL NOT NULL,
+    impact REAL,
+    impact_unit TEXT
+);
+
 -- Short-lived GPS history for placing delayed Reporter events at detection time.
 CREATE TABLE IF NOT EXISTS phone_fixes (
     captured_at REAL PRIMARY KEY,

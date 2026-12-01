@@ -156,8 +156,9 @@ Delivery rules:
   retried, because the server may already have counted it. Inspect the map count
   before repeating a test.
 
-HTTP 409 can mean missing GPS history, an expired event, or no selected manual
-location. The page shows the server's reason. For phone positioning, the server
+The backend saves TTGO impacts without a matching GPS fix in the SQLite
+`unlocated_impacts` table. These reports do not contribute to map zones or braking.
+HTTP 409 can mean an expired event or unavailable location for other report types. The page shows the server's reason. For phone positioning, the server
 keeps 60 seconds of fixes, accepts events up to 30 seconds old, and interpolates
 between the fixes on either side within 5 seconds of the impact, or uses the nearest
 fix within 5 seconds.

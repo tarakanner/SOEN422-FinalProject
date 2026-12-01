@@ -84,18 +84,24 @@ class ImpactLocationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.json)
         self.assertEqual(response.json["location"]["method"], "nearest")
         self.assertEqual(response.json["location"]["fix_offset_seconds"], 5)
-        self.assertEqual(self.report(start + 5.01).status_code, 409)
+        self.assertIsNone(self.report(start + 5.01).json["area"])
         # First GPS fix after the impact is usable if close enough.
         self.assertEqual(self.report(start - 3).json["location"]["fix_offset_seconds"], 3)
 
-    def test_gps_gap_is_rejected_instead_of_using_arrival_position(self):
+    def test_gps_gap_saves_impact_without_placing_it_on_map(self):
         start = self.clock
         self.fix(start)
         self.clock += 20
         self.fix(self.clock, east_m=100)
         response = self.report(start + 10)
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json["error"]["code"], "impact_location_unavailable")
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertIsNone(response.json["area"])
+        self.assertIsNone(response.json["location"])
+        with self.app.app_context():
+            saved = db().execute("SELECT * FROM unlocated_impacts").fetchone()
+            self.assertEqual(saved["id"], response.json["unlocated_impact_id"])
+            self.assertEqual((saved["detected_at"], saved["created_at"], saved["impact"], saved["impact_unit"]),
+                             (start + 10, self.clock, .85, "g"))
         self.assertEqual(self.client.get("/api/state").json["totals"]["incidents"], 0)
 
     def test_interpolation_crosses_date_line_on_short_arc(self):
@@ -143,7 +149,7 @@ class ImpactLocationTests(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(db().execute("SELECT count(*) FROM phone_fixes").fetchone()[0], 0)
         self.assertEqual(client.post("/api/hazards", json={
-            "source": "ttgo", "detected_at": self.stamp(self.clock)}).status_code, 409)
+            "source": "mock", "detected_at": self.stamp(self.clock)}).status_code, 409)
 
     def test_old_or_replayed_phone_fixes_do_not_enter_history(self):
         self.fix(self.clock)
@@ -213,7 +219,7 @@ class ImpactLocationTests(unittest.TestCase):
 
     def test_speed_alone_does_not_supply_a_location(self):
         self.client.post("/api/rider/speed", json={"speed_kmh": 25})
-        self.assertEqual(self.report(self.clock).status_code, 409)
+        self.assertIsNone(self.report(self.clock).json["location"])
 
     def test_switching_real_and_simulated_sources_clears_unrelated_history(self):
         self.fix(self.clock, east_m=1000)
