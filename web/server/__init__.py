@@ -142,7 +142,7 @@ def effective_position(connection, timestamp):
     return state["position"]
 
 
-def report_position(connection, received_at, detected_at):
+def report_position(connection, received_at, detected_at, *, allow_last_saved=False):
     """Use historical phone fixes for timestamped events; preserve manual/legacy behavior."""
     device = connection.execute("SELECT * FROM device WHERE id=1").fetchone()
     if device["mode"] == "manual" or detected_at is None:
@@ -158,6 +158,11 @@ def report_position(connection, received_at, detected_at):
     nearby = [fix for fix in (before, after) if fix is not None
               and abs(fix["captured_at"] - detected_at) <= MAX_FIX_OFFSET_SECONDS]
     if not nearby:
+        if allow_last_saved and source == "phone" and device["captured_at"] is not None:
+            return {"lat": device["phone_lat"], "lon": device["phone_lon"],
+                    "source": source, "method": "last_saved",
+                    "fix_offset_seconds": abs(device["captured_at"] - detected_at),
+                    "accuracy_m": device["accuracy_m"]}
         raise APIError("No location fix within 5 seconds of the impact time. Keep phone sharing or the simulated ride active.",
                        "impact_location_unavailable", 409)
     if len(nearby) == 2 and before["captured_at"] < after["captured_at"]:
@@ -301,9 +306,13 @@ def create_app(test_config=None):
         rider = rider_state(connection.execute("SELECT * FROM rider WHERE id=1").fetchone(), timestamp)
         areas = active_areas(connection, timestamp)
         totals = {colour: sum(a["status"] == colour for a in areas) for colour in ("yellow", "red")}
+        unlocated = connection.execute(
+            "SELECT COUNT(*) FROM unlocated_impacts WHERE created_at>?",
+            (timestamp - ZONE_WEEK_SECONDS,)).fetchone()[0]
+        incidents = sum(area["incident_count"] for area in areas) + unlocated
         connection.commit()
         return jsonify(server_time=iso(timestamp), device=device, rider=rider, areas=areas,
-                       totals={"areas": len(areas), "incidents": sum(a["incident_count"] for a in areas), **totals})
+                       totals={"areas": len(areas), "incidents": incidents, "unlocated": unlocated, **totals})
 
     @app.post("/api/device/location")
     def location():
@@ -384,7 +393,7 @@ def create_app(test_config=None):
             raise APIError("Impact is more than 30 seconds old.", "impact_expired", 409)
         connection.execute("DELETE FROM phone_fixes WHERE captured_at<?", (timestamp - GPS_HISTORY_SECONDS,))
         try:
-            position = report_position(connection, timestamp, detected)
+            position = report_position(connection, timestamp, detected, allow_last_saved=source == "ttgo")
         except APIError as error:
             if source != "ttgo" or error.code != "impact_location_unavailable":
                 raise

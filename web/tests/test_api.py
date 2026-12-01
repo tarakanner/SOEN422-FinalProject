@@ -44,7 +44,7 @@ class DemoTests(unittest.TestCase):
             self.assertEqual(area["incident_count"], count)
             self.assertEqual(area["status"], "yellow" if count < 3 else "red")
             self.assertEqual((area["lat"], area["lon"]), (0, 0))
-        self.assertEqual(self.state()["totals"], {"areas": 1, "incidents": 10, "yellow": 0, "red": 1})
+        self.assertEqual(self.state()["totals"], {"areas": 1, "incidents": 10, "unlocated": 0, "yellow": 0, "red": 1})
 
     def test_inactive_zones_age_without_new_reports(self):
         self.manual()

@@ -89,7 +89,7 @@
       </aside>
       <section class="map-panel" aria-labelledby="map-heading">
         <div class="map-heading"><div><p class="eyebrow">THE BIGGER PICTURE</p><h2 id="map-heading">Road conditions</h2></div><button id="centre" class="button compact" disabled>Centre on device</button></div>
-        <div class="stats" aria-label="Report totals"><div><strong id="total-incidents">0</strong><span>INCIDENTS (7 DAYS)</span></div><div><strong id="total-areas">0</strong><span>AREAS</span></div><div><strong id="total-red">0</strong><span>RED AREAS</span></div></div>
+        <div class="stats" aria-label="Report totals"><div><strong id="total-incidents">0</strong><span>INCIDENTS (7 DAYS)<br><span id="total-unlocated">0 without GPS</span></span></div><div><strong id="total-areas">0</strong><span>AREAS</span></div><div><strong id="total-red">0</strong><span>RED AREAS</span></div></div>
         <div class="map-wrap"><div id="map" aria-label="Interactive map of pothole areas"></div><p id="map-notice" class="map-notice" role="status" hidden></p><span class="map-chip" id="map-radius" data-radius-m="{{ area_radius_m }}">{{ area_radius_m }} m fixed radius · <span id="map-mode">No location</span></span></div>
         <div class="legend" aria-label="Area colour thresholds"><span class="legend-label">INCIDENTS IN THE LAST 7 DAYS</span><span><i class="swatch yellow"></i>Yellow <b>1–2</b></span><span><i class="swatch red"></i>Red <b>3+</b></span></div>
         <details class="area-summary"><summary>Reported areas</summary><div class="area-summary-body"><p id="empty-areas" class="muted">A clean map, for now. Your first report starts an area.</p><ul id="area-list"></ul></div></details>

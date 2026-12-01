@@ -127,6 +127,7 @@ function renderMap() {
   const device = snapshot.device;
   const areas = snapshot.areas;
   $("total-incidents").textContent = snapshot.totals.incidents;
+  $("total-unlocated").textContent = `${snapshot.totals.unlocated ?? 0} without GPS`;
   $("total-areas").textContent = snapshot.totals.areas;
   $("total-red").textContent = snapshot.totals.red;
   $("empty-areas").hidden = areas.length > 0;
@@ -669,8 +670,9 @@ async function relayImpact(current, value) {
         const result = await api("/api/hazards", "POST", {
           source: "ttgo", impact: impactG, impact_unit: "g", detected_at: new Date(Date.now() - ageMs).toISOString(),
         });
+        const locationNote = result.location?.method === "last_saved" ? " · used last saved GPS" : "";
         feedback(result.area
-          ? `Reporter impact (${impactG.toFixed(2)} g) added · Area ${result.area.id} now has ${result.area.incident_count} incidents (${result.area.status}).`
+          ? `Reporter impact (${impactG.toFixed(2)} g) added · Area ${result.area.id} now has ${result.area.incident_count} incidents (${result.area.status})${locationNote}.`
           : `Reporter impact (${impactG.toFixed(2)} g) saved without a GPS location.`);
         refresh();
       } catch (error) {

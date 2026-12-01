@@ -156,8 +156,10 @@ Delivery rules:
   retried, because the server may already have counted it. Inspect the map count
   before repeating a test.
 
-The backend saves TTGO impacts without a matching GPS fix in the SQLite
-`unlocated_impacts` table. These reports do not contribute to map zones or braking.
+When an impact has no time-matched GPS fix, the backend uses the last real phone
+fix saved in the current server session and records the placement as `last_saved`.
+If no such fix is available, it saves the impact in SQLite's `unlocated_impacts`
+table without adding it to map zones or braking.
 HTTP 409 can mean an expired event or unavailable location for other report types. The page shows the server's reason. For phone positioning, the server
 keeps 60 seconds of fixes, accepts events up to 30 seconds old, and interpolates
 between the fixes on either side within 5 seconds of the impact, or uses the nearest

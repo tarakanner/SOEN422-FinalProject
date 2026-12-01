@@ -84,15 +84,24 @@ class ImpactLocationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.json)
         self.assertEqual(response.json["location"]["method"], "nearest")
         self.assertEqual(response.json["location"]["fix_offset_seconds"], 5)
-        self.assertIsNone(self.report(start + 5.01).json["area"])
+        self.assertEqual(self.report(start + 5.01).json["location"]["method"], "last_saved")
         # First GPS fix after the impact is usable if close enough.
         self.assertEqual(self.report(start - 3).json["location"]["fix_offset_seconds"], 3)
 
-    def test_gps_gap_saves_impact_without_placing_it_on_map(self):
-        start = self.clock
-        self.fix(start)
-        self.clock += 20
+    def test_gps_gap_uses_last_saved_phone_fix_even_when_stale(self):
         self.fix(self.clock, east_m=100)
+        self.clock += 61
+        response = self.report(self.clock)
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(response.json["location"]["method"], "last_saved")
+        self.assertEqual(response.json["location"]["fix_offset_seconds"], 61)
+        self.assertAlmostEqual(response.json["area"]["lon"], math.degrees(100 / EARTH_RADIUS_M))
+        with self.app.app_context():
+            self.assertEqual(db().execute("SELECT location_method FROM incidents").fetchone()[0], "last_saved")
+
+    def test_missing_gps_saves_impact_without_placing_it_on_map(self):
+        start = self.clock
+        self.clock += 20
         response = self.report(start + 10)
         self.assertEqual(response.status_code, 201, response.json)
         self.assertIsNone(response.json["area"])
@@ -102,7 +111,12 @@ class ImpactLocationTests(unittest.TestCase):
             self.assertEqual(saved["id"], response.json["unlocated_impact_id"])
             self.assertEqual((saved["detected_at"], saved["created_at"], saved["impact"], saved["impact_unit"]),
                              (start + 10, self.clock, .85, "g"))
-        self.assertEqual(self.client.get("/api/state").json["totals"]["incidents"], 0)
+        state = self.client.get("/api/state").json
+        self.assertEqual(state["totals"]["incidents"], 1)
+        self.assertEqual(state["totals"]["unlocated"], 1)
+        self.assertEqual(state["areas"], [])
+        self.clock += 7 * 24 * 60 * 60
+        self.assertEqual(self.client.get("/api/state").json["totals"]["unlocated"], 0)
 
     def test_interpolation_crosses_date_line_on_short_arc(self):
         start = self.clock
