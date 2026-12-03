@@ -474,8 +474,10 @@ void loop() {
   updateBrakeServo();
   updateBuzzer();
   notifySpeed();
+  
   pollLora();
   serviceImpacts();
+  
   printStatus();
   delay(5);
 }
